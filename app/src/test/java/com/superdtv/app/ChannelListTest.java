@@ -7,6 +7,8 @@ import static org.junit.Assert.assertTrue;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Collections;
 import org.json.JSONException;
 import org.junit.Test;
 
@@ -62,6 +64,73 @@ public class ChannelListTest {
     @Test(expected = JSONException.class)
     public void rejectsBrokenJson() throws JSONException {
         ChannelList.parse("{\"channels\":");
+    }
+
+    private static DvbMatcher.Service tv(String name) {
+        return new DvbMatcher.Service(0, 0, name, false, false);
+    }
+
+    private static DvbMatcher.Service radio(String name) {
+        return new DvbMatcher.Service(1, 0, name, false, false);
+    }
+
+    @Test
+    public void addScannedAppendsUnmatchedTvInScanOrder() throws JSONException {
+        // 2 is an unmatched dvb entry and 4 an iptv entry: both keep their numbers reserved.
+        ChannelList list = ChannelList.parse("{\"channels\":["
+                + "{\"number\":1,\"type\":\"dvb\",\"match\":\"TVP1\"},"
+                + "{\"number\":2,\"type\":\"dvb\",\"match\":\"Missing\"},"
+                + "{\"number\":4,\"type\":\"iptv\",\"url\":\"http://x\"},"
+                + "{\"number\":6,\"type\":\"dvb\",\"match\":\"polsat  \"}]}");
+        list.addScanned(Arrays.asList(
+                tv("TVP1"), radio("Radio 1"), tv("TVN"), tv("Polsat"), tv("Extra")));
+        assertEquals(6, list.size());
+        assertEquals("TVP1", list.get(1).name);
+        assertEquals("Missing", list.get(2).match);
+        assertEquals(Channel.Type.IPTV, list.get(4).type);
+        assertEquals("TVN", list.get(3).name);
+        assertEquals(Channel.Type.DVB, list.get(3).type);
+        assertEquals("TVN", list.get(3).match);
+        assertEquals("Extra", list.get(5).name);
+        assertNull(list.get(7));
+        assertEquals(0, list.problems.size());
+    }
+
+    @Test
+    public void addScannedDoesNotDuplicateMatchedServices() throws JSONException {
+        ChannelList list = ChannelList.parse(JSON);
+        list.addScanned(Arrays.asList(tv("tvp1"), tv("Polsat")));
+        assertEquals(3, list.size());
+        assertNull(list.get(2));
+    }
+
+    @Test
+    public void addScannedWithoutFileEntriesNumbersFromOne() throws JSONException {
+        ChannelList list = ChannelList.parse("{\"channels\":[]}");
+        list.addScanned(Arrays.asList(tv("A"), tv("B")));
+        assertEquals("A", list.get(1).name);
+        assertEquals("B", list.get(2).name);
+        assertEquals(2, list.size());
+    }
+
+    @Test
+    public void addScannedSkipsNumbersOfSkippedEntries() throws JSONException {
+        ChannelList list = ChannelList.parse("{\"channels\":["
+                + "{\"number\":1,\"type\":\"iptv\"},"
+                + "{\"number\":2,\"type\":\"cable\",\"url\":\"u\"}]}");
+        assertTrue(list.isEmpty());
+        list.addScanned(Arrays.asList(tv("A"), tv("B"), tv("C")));
+        assertEquals("A", list.get(3).name);
+        assertEquals("B", list.get(4).name);
+        assertEquals("C", list.get(5).name);
+        assertNull(list.get(1));
+    }
+
+    @Test
+    public void addScannedWithNoServicesAddsNothing() throws JSONException {
+        ChannelList list = ChannelList.parse(JSON);
+        list.addScanned(Collections.<DvbMatcher.Service>emptyList());
+        assertEquals(3, list.size());
     }
 
     /** The committed example and, when present, the private list must load cleanly. */

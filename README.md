@@ -67,7 +67,7 @@ The warning about `minSdkVersion` exceeding `targetSdkVersion` is intentional (s
 | Recall | Previous channel |
 | Back | Dismiss the label; does not leave television |
 
-The last channel is remembered. DVB entries match the scanned service name, ignoring case and spacing; among duplicates, free-to-air and HD win. If `channels.json` is missing or empty, every scanned service is listed. `adb logcat -s SuperDtv` prints the scanned service names to copy into `channels.json`, and any problems.
+The last channel is remembered. DVB entries match the scanned service name, ignoring case and spacing; among duplicates, free-to-air and HD win. Each `channels.json` entry keeps its number. Scanned TV services that no entry matches are listed after them, in scan order, each on the lowest number not written in `channels.json` (including skipped and unmatched entries). Radio services are never listed this way. If `channels.json` is missing or empty, every scanned service (TV and radio) is listed from 1. `adb logcat -s SuperDtv` prints the scanned service names to copy into `channels.json`, and any problems.
 
 There is no channel scan, EPG, teletext, subtitles menu, recording or settings screen. The scan database and settings left by the vendor app are used and never reset. Rescanning needs the vendor app.
 

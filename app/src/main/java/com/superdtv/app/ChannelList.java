@@ -1,8 +1,12 @@
 package com.superdtv.app;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -11,6 +15,8 @@ import org.json.JSONObject;
 /** The single numbered list of DVB and IPTV channels. */
 public final class ChannelList {
     private final TreeMap<Integer, Channel> byNumber = new TreeMap<>();
+    /** Every number written in the file, including entries that were skipped. */
+    private final Set<Integer> reserved = new HashSet<>();
     /** Entries that were skipped, for the log. */
     public final List<String> problems = new ArrayList<>();
 
@@ -25,6 +31,7 @@ public final class ChannelList {
                 continue;
             }
             int number = o.optInt("number", -1);
+            if (number >= 1) list.reserved.add(number);
             String type = o.optString("type");
             boolean dvb = type.equals("dvb");
             String target = o.optString(dvb ? "match" : "url").trim();
@@ -58,6 +65,31 @@ public final class ChannelList {
 
     public int size() {
         return byNumber.size();
+    }
+
+    /**
+     * Lists every scanned TV service that no entry matched, in scan order. Each gets the lowest
+     * number that is free: not written in the file (even by a skipped or unmatched entry).
+     * Entries keep their numbers. Radio services are left out.
+     */
+    public void addScanned(List<DvbMatcher.Service> services) {
+        Set<DvbMatcher.Service> matched = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Channel c : byNumber.values()) {
+            if (c.type != Channel.Type.DVB) continue;
+            DvbMatcher.Service s = DvbMatcher.find(services, c.match);
+            if (s != null) matched.add(s);
+        }
+        int next = 1;
+        for (DvbMatcher.Service s : services) {
+            if (s.type != 0 || matched.contains(s)) continue; // 0 is TV, others are radio
+            while (reserved.contains(next)) next++;
+            if (next > 9999) {
+                problems.add("no free number left for " + s.name);
+                return;
+            }
+            add(new Channel(next, s.name, Channel.Type.DVB, s.name, null));
+            next++;
+        }
     }
 
     public Channel get(int number) {

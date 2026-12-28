@@ -153,7 +153,6 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     private void loadChannels() {
         try (InputStream in = getAssets().open("channels.json")) {
             channels = ChannelList.parse(readAll(in));
-            for (String problem : channels.problems) Log.w(Dvb.TAG, "channels.json: " + problem);
         } catch (Exception e) {
             Log.e(Dvb.TAG, "cannot read channels.json", e);
         }
@@ -163,7 +162,11 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
             for (DvbMatcher.Service s : Dvb.services()) {
                 channels.add(new Channel(number++, s.name, Channel.Type.DVB, s.name, null));
             }
+        } else {
+            // Scanned TV services that the file does not name still get a number.
+            channels.addScanned(Dvb.services());
         }
+        for (String problem : channels.problems) Log.w(Dvb.TAG, "channels.json: " + problem);
         entry.setMaxDigits(channels.maxDigits());
         current = channels.get(getPreferences(MODE_PRIVATE).getInt(LAST_CHANNEL, -1));
         if (current == null) current = channels.first();
