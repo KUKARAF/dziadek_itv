@@ -13,6 +13,8 @@ public class KeyMapTest {
         assertEquals(KeyMap.CHANNEL_UP, keys.action(166));
         assertEquals(KeyMap.CHANNEL_DOWN, keys.action(167));
         assertEquals(KeyMap.NONE, keys.action(24));
+        assertEquals(KeyMap.OK, keys.action(160));
+        assertEquals(KeyMap.INFO, keys.action(165));
     }
 
     @Test

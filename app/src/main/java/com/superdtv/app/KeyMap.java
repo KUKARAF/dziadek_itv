@@ -19,6 +19,7 @@ public final class KeyMap {
     public static final int RECALL = 14;
     public static final int VOLUME_UP = 15;
     public static final int VOLUME_DOWN = 16;
+    public static final int INFO = 17;
 
     private static final Pattern ENTRY = Pattern.compile("<(KEYCODE_\\w+)>\\s*(\\d+)\\s*</\\1>");
 
@@ -31,7 +32,8 @@ public final class KeyMap {
         }
         put(CHANNEL_UP, 166, 19, 92);    // CHANNEL_UP, DPAD_UP, PAGE_UP
         put(CHANNEL_DOWN, 167, 20, 93);  // CHANNEL_DOWN, DPAD_DOWN, PAGE_DOWN
-        put(OK, 23, 66, 165);            // DPAD_CENTER, ENTER, INFO
+        put(OK, 23, 66, 160);            // DPAD_CENTER, ENTER, NUMPAD_ENTER
+        put(INFO, 165);
         put(BACK, 4);
         put(RECALL, 2032, 229);          // vendor recall key, LAST_CHANNEL
         put(VOLUME_UP, 22);              // right/left change volume, as the vendor app did
@@ -68,8 +70,9 @@ public final class KeyMap {
             case "KEYCODE_PAGE_DOWN":
                 return CHANNEL_DOWN;
             case "KEYCODE_OK":
-            case "KEYCODE_INFO":
                 return OK;
+            case "KEYCODE_INFO":
+                return INFO;
             case "KEYCODE_EXIT":
                 return BACK;
             case "KEYCODE_RECALL":

@@ -25,6 +25,9 @@ import androidx.media3.ui.PlayerView;
 import com.superdtv.R;
 import com.superdtv.app.Channel;
 import com.superdtv.app.ChannelList;
+import com.superdtv.app.ChannelMenu;
+import com.superdtv.app.ChannelMenuView;
+import com.superdtv.app.ChannelSource;
 import com.superdtv.app.KeyMap;
 import com.superdtv.app.NumberEntry;
 import java.io.ByteArrayOutputStream;
@@ -58,6 +61,7 @@ public class IptvActivity extends Activity {
     private PlayerView iptvView;
     private TextView label;
     private TextView message;
+    private ChannelMenuView menu;
 
     private final Runnable startPlayer = this::startPlayer;
     private final Runnable commitNumber = this::commitNumber;
@@ -75,6 +79,7 @@ public class IptvActivity extends Activity {
         iptvView = findViewById(R.id.iptv_view);
         label = findViewById(R.id.label);
         message = findViewById(R.id.message);
+        menu = findViewById(R.id.menu);
         loadKeyConfig();
         loadChannels();
     }
@@ -98,12 +103,8 @@ public class IptvActivity extends Activity {
     }
 
     private void loadChannels() {
-        try (InputStream in = getAssets().open("channels.json")) {
-            channels = ChannelList.parse(readAll(in)).only(Channel.Type.IPTV);
-        } catch (Exception e) {
-            // The exception text could quote the file, so only its class is logged.
-            Log.e(TAG, "cannot read channels.json: " + e.getClass().getSimpleName());
-        }
+        channels = ChannelSource.load(new File(getFilesDir(), ChannelSource.FILE_NAME),
+                () -> getAssets().open(ChannelSource.FILE_NAME), Channel.Type.IPTV);
         for (String problem : channels.problems) Log.w(TAG, "channels.json: " + problem);
         entry.setMaxDigits(channels.maxDigits());
         current = channels.get(getPreferences(MODE_PRIVATE).getInt(LAST_CHANNEL, -1));
@@ -124,6 +125,7 @@ public class IptvActivity extends Activity {
     @Override
     protected void onStop() {
         started = false;
+        menu.close();
         releasePlayer();
         entry.clear();
         handler.removeCallbacksAndMessages(null);
@@ -230,6 +232,15 @@ public class IptvActivity extends Activity {
         int action = keys.action(keyCode);
         if (action == KeyMap.NONE) return super.onKeyDown(keyCode, event);
         boolean repeat = event.getRepeatCount() > 0;
+        if (menu.isOpen()) {
+            ChannelMenu.Result result = menu.key(keyCode, action, repeat);
+            if (result == ChannelMenu.Result.IGNORE) return super.onKeyDown(keyCode, event);
+            if (result == ChannelMenu.Result.STAY) return true;
+            Channel chosen = result == ChannelMenu.Result.TUNE ? menu.selected() : null;
+            menu.close();
+            if (chosen != null) select(chosen);
+            if (result != ChannelMenu.Result.PASS) return true;
+        }
         if (action >= 0 && action <= 9) {
             if (!repeat) typeDigit(action);
         } else if (action == KeyMap.CHANNEL_UP || action == KeyMap.CHANNEL_DOWN) {
@@ -238,6 +249,13 @@ public class IptvActivity extends Activity {
                 tune(channels.step(current.number, action == KeyMap.CHANNEL_UP ? 1 : -1), ZAP_DELAY_MS);
             }
         } else if (action == KeyMap.OK) {
+            if (!entry.isEmpty()) {
+                if (!repeat) commitNumber();
+            } else if (current != null && !repeat) {
+                label.setVisibility(View.GONE);
+                menu.open(channels, current.number);
+            }
+        } else if (action == KeyMap.INFO) {
             if (!entry.isEmpty()) {
                 commitNumber();
             } else if (current != null) {
@@ -280,7 +298,14 @@ public class IptvActivity extends Activity {
         Channel channel = channels.get(number);
         if (channel == null) {
             showLabel(getString(R.string.no_such_channel, number));
-        } else if (current != null && channel.number == current.number) {
+        } else {
+            select(channel);
+        }
+    }
+
+    /** A channel chosen by number or from the menu. */
+    private void select(Channel channel) {
+        if (current != null && channel.number == current.number) {
             showLabel(channel.number + "  " + channel.name);
         } else {
             tune(channel, 0);

@@ -44,4 +44,10 @@
         android:textColor="#FFFFFF"
         android:textSize="36sp"
         android:visibility="gone" />
+
+    <com.superdtv.app.ChannelMenuView
+        android:id="@+id/menu"
+        android:layout_width="640dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center" />
 </FrameLayout>

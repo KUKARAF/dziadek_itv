@@ -106,6 +106,11 @@ public final class ChannelList {
         return byNumber.get(number);
     }
 
+    /** Every channel in number order. */
+    public List<Channel> all() {
+        return new ArrayList<>(byNumber.values());
+    }
+
     public Channel first() {
         return byNumber.isEmpty() ? null : byNumber.firstEntry().getValue();
     }

@@ -31,6 +31,9 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
 import com.superdtv.app.Channel;
 import com.superdtv.app.ChannelList;
+import com.superdtv.app.ChannelMenu;
+import com.superdtv.app.ChannelMenuView;
+import com.superdtv.app.ChannelSource;
 import com.superdtv.app.CrashGuard;
 import com.superdtv.app.Dvb;
 import com.superdtv.app.DvbMatcher;
@@ -73,6 +76,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     private PlayerView iptvView;
     private TextView label;
     private TextView message;
+    private ChannelMenuView menu;
 
     private final Runnable startCurrent = this::startCurrent;
     private final Runnable requireStatus = Dvb::requireStatus;
@@ -108,6 +112,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         iptvView = findViewById(R.id.iptv_view);
         label = findViewById(R.id.label);
         message = findViewById(R.id.message);
+        menu = findViewById(R.id.menu);
 
         // The vendor video layer sits behind this window; a transparent surface reveals it.
         dvbSurface.getHolder().setFormat(PixelFormat.RGBA_8888);
@@ -151,11 +156,8 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     }
 
     private void loadChannels() {
-        try (InputStream in = getAssets().open("channels.json")) {
-            channels = ChannelList.parse(readAll(in));
-        } catch (Exception e) {
-            Log.e(Dvb.TAG, "cannot read channels.json", e);
-        }
+        channels = ChannelSource.load(new File(getFilesDir(), ChannelSource.FILE_NAME),
+                () -> getAssets().open(ChannelSource.FILE_NAME), null);
         if (channels.isEmpty()) {
             // Better every scanned station than a black screen.
             int number = 1;
@@ -191,6 +193,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     @Override
     protected void onStop() {
         started = false;
+        menu.close();
         unregisterReceiver(volumeReceiver);
         MwEvents.listen(null);
         stopPlayback();
@@ -215,6 +218,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         getPreferences(MODE_PRIVATE).edit().putInt(LAST_CHANNEL, channel.number).apply();
         cancelPlayerTasks();
         showMessage(null);
+        Log.i(Dvb.TAG, "channel " + channel.number + " " + channel.name);
         showLabel(channel.number + "  " + channel.name);
         handler.postDelayed(startCurrent, delayMs);
     }
@@ -385,6 +389,15 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         int action = keys.action(keyCode);
         if (action == KeyMap.NONE) return super.onKeyDown(keyCode, event);
         boolean repeat = event.getRepeatCount() > 0;
+        if (menu.isOpen()) {
+            ChannelMenu.Result result = menu.key(keyCode, action, repeat);
+            if (result == ChannelMenu.Result.IGNORE) return super.onKeyDown(keyCode, event);
+            if (result == ChannelMenu.Result.STAY) return true;
+            Channel chosen = result == ChannelMenu.Result.TUNE ? menu.selected() : null;
+            menu.close();
+            if (chosen != null) select(chosen);
+            if (result != ChannelMenu.Result.PASS) return true;
+        }
         if (action >= 0 && action <= 9) {
             if (!repeat) typeDigit(action);
         } else if (action == KeyMap.CHANNEL_UP || action == KeyMap.CHANNEL_DOWN) {
@@ -393,6 +406,13 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
                 tune(channels.step(current.number, action == KeyMap.CHANNEL_UP ? 1 : -1), ZAP_DELAY_MS);
             }
         } else if (action == KeyMap.OK) {
+            if (!entry.isEmpty()) {
+                if (!repeat) commitNumber();
+            } else if (current != null && !repeat) {
+                label.setVisibility(View.GONE);
+                menu.open(channels, current.number);
+            }
+        } else if (action == KeyMap.INFO) {
             if (!entry.isEmpty()) {
                 commitNumber();
             } else if (current != null) {
@@ -437,7 +457,14 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         Channel channel = channels.get(number);
         if (channel == null) {
             showLabel(getString(R.string.no_such_channel, number));
-        } else if (current != null && channel.number == current.number) {
+        } else {
+            select(channel);
+        }
+    }
+
+    /** A channel chosen by number or from the menu. */
+    private void select(Channel channel) {
+        if (current != null && channel.number == current.number) {
             showLabel(channel.number + "  " + channel.name);
         } else {
             tune(channel, 0);

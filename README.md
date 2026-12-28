@@ -42,6 +42,16 @@ Then edit `channels.json`. Schema:
 - `name` - display name.
 - `type` - `dvb` (uses `match`) or `iptv` (uses `url`).
 
+### Changing the list on the box without rebuilding
+
+A `channels.json` in the app's own files directory (`/data/data/com.superdtv/files/`) takes precedence over the one built into the APK. If it is missing, unreadable, invalid or has no usable entry, the built-in one is used and `adb logcat -s SuperDtv` says why.
+
+```sh
+scripts/push-channels.sh [file]   # default: app/src/main/assets/channels.json; SERIAL=host:port
+```
+
+The script checks the file, copies it to the box (rooted ADB) with the app's owner and SELinux context, and restarts only this app.
+
 ## Building
 
 Needs JDK 17, an Android SDK (platform 35, `sdk.dir` in `local.properties` or `ANDROID_HOME`), `decompiled/jadx` (above) and the original APK.
@@ -74,10 +84,13 @@ Keys are as below, except that Back leaves the app. It plays only while on scree
 | --- | --- |
 | Digits | Go to a channel. Acts after 2.5 s, on OK, or once no further digit fits |
 | Channel up/down, up/down | Next or previous channel |
-| OK, Info | Show the channel name |
+| OK, Enter | Open the channel list |
+| Info | Show the channel name |
 | Left/right | Volume |
 | Recall | Previous channel |
 | Back | Dismiss the label; does not leave television |
+
+In the channel list, up/down and channel up/down move (wrapping round, repeating while held), left/right move a page, OK tunes and Back closes. It closes by itself after 15 s without a key. While a number is being typed, OK confirms the number instead.
 
 The last channel is remembered. DVB entries match the scanned service name, ignoring case and spacing; among duplicates, free-to-air and HD win. Each `channels.json` entry keeps its number. Scanned TV services that no entry matches are listed after them, in scan order, each on the lowest number not written in `channels.json` (including skipped and unmatched entries). Radio services are never listed this way. If `channels.json` is missing or empty, every scanned service (TV and radio) is listed from 1. `adb logcat -s SuperDtv` prints the scanned service names to copy into `channels.json`, and any problems.
 
