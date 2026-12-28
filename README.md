@@ -115,4 +115,4 @@ A reboot or power cycle brings the vendor app back. The APK's own copy of the na
 
 Do not uninstall the vendor app or clear its data: that deletes the scan.
 
-This trial works on the box it was written for: DVB and IPTV tune and switch both ways. Not yet checked: the remote's own keys, standby and wake, the no-signal message, and a permanent install with start after reboot.
+This trial works on the box it was written for: DVB and IPTV tune and switch both ways. A permanent install in place of the vendor APK also works and survives a reboot. The app opens by itself after boot only if the vendor app's auto-start setting is on. Not yet checked: the remote's own keys, standby and wake, and the no-signal message.
