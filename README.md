@@ -4,11 +4,12 @@ A homegrown replacement for the stock DTV app on an Android TV box, with IPTV ch
 
 ## Layout
 
-- `app/` - the replacement app (Android project, source to be added).
+- `app/` - the replacement app (`com.superdtv`).
+- `scripts/` - fetch the vendor files and the signing key.
 - `app/src/main/assets/channels.example.json` - committed example channel list with placeholder URLs.
 - `app/src/main/assets/channels.json` - your real channel list. Git-ignored, never committed.
+- `app/src/vendor/` - vendor classes and native library copied by `scripts/fetch-vendor.sh`. Git-ignored.
 - `decompiled/` - local-only analysis output of the original vendor APK (jadx and apktool). Git-ignored.
-- `.gitignore` - keeps decompiled code, APKs, native libraries, keystores, build output and the private channel list out of the repository.
 
 ## Decompiled code is local-only
 
@@ -41,6 +42,44 @@ Then edit `channels.json`. Schema:
 - `name` - display name.
 - `type` - `dvb` (uses `match`) or `iptv` (uses `url`).
 
-## Status
+## Building
 
-Project scaffolding only. The Android build is not set up yet.
+Needs JDK 17, an Android SDK (platform 35, `sdk.dir` in `local.properties` or `ANDROID_HOME`), `decompiled/jadx` (above) and the original APK.
+
+```sh
+scripts/fetch-vendor.sh /path/to/com_superdtv.apk   # default: ../tv-dtv/original/com_superdtv.apk
+scripts/fetch-testkey.sh                            # keystore in ~/.local/share/aosp-testkey
+./gradlew testDebugUnitTest assembleRelease
+```
+
+The APK is `app/build/outputs/apk/release/app-release.apk`. It is signed with the public AOSP platform test key, which the box's firmware uses, so anyone can sign an update for it: do not expose the box's ADB to untrusted networks. The APK contains vendor code and your channel list, so do not publish it.
+
+The warning about `minSdkVersion` exceeding `targetSdkVersion` is intentional (see `app/build.gradle`).
+
+## Using it
+
+| Remote key | Action |
+| --- | --- |
+| Digits | Go to a channel. Acts after 2.5 s, on OK, or once no further digit fits |
+| Channel up/down, up/down | Next or previous channel |
+| OK, Info | Show the channel name |
+| Left/right | Volume |
+| Recall | Previous channel |
+| Back | Dismiss the label; does not leave television |
+
+The last channel is remembered. DVB entries match the scanned service name, ignoring case and spacing; among duplicates, free-to-air and HD win. If `channels.json` is missing or empty, every scanned service is listed. `adb logcat -s SuperDtv` prints the scanned service names to copy into `channels.json`, and any problems.
+
+There is no channel scan, EPG, teletext, subtitles menu, recording or settings screen. The scan database and settings left by the vendor app are used and never reset. Rescanning needs the vendor app.
+
+If the native library crashes three times in a row, the app stops loading it until the next reboot and only IPTV works.
+
+## First install on the box
+
+Not yet run on hardware. Before installing:
+
+1. Save the original APK and back up `/data/data/com.superdtv` (`dtv_mw*` and `shared_prefs/`). Keep ADB access working.
+2. Check where the app is installed (`adb shell pm path com.superdtv`, `adb shell dumpsys package com.superdtv`). The vendor app is `persistent`, and Android refuses `pm install` updates of persistent apps. If so, replace the APK in the system partition, with `lib/arm/libcom_superdtv_mw.so` beside it, since system-partition apps do not get libraries extracted.
+3. Do not uninstall the vendor app or clear its data: that deletes the scan.
+4. Pull `/system/etc/remote_key_config.xml` if present and try the remote's keys.
+
+Then check: the DVB picture appears (and fills the screen) with sound; switching DVB to IPTV and back; volume and mute; no-signal message; standby and wake; start after reboot.

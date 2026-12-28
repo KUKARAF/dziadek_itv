@@ -25,3 +25,9 @@ app/src/main/assets/channels.json
 .idea/
 *.iml
 .DS_Store
+
+# Vendor code copied in by scripts/fetch-vendor.sh: never commit
+app/src/vendor/
+
+# Signing keystore (kept outside the repo; listed as a safety net)
+*.p12

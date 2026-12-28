@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Telewizja</string>
+    <string name="no_channels">Brak programów</string>
+    <string name="no_such_channel">Brak programu %1$d</string>
+    <string name="no_signal">Brak sygnału.\nSprawdź antenę.</string>
+    <string name="scrambled">Program zakodowany</string>
+    <string name="locked">Program zablokowany</string>
+    <string name="not_found">Nie znaleziono programu</string>
+    <string name="dvb_unavailable">Telewizja z anteny nie działa.\nWyłącz i włącz dekoder.</string>
+    <string name="iptv_error">Program z internetu chwilowo nie działa.\nPróbuję ponownie…</string>
+</resources>

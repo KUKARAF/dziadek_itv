@@ -1,0 +1,443 @@
+package com.superdtv;
+
+import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.PixelFormat;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.KeyEvent;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.TextView;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.ui.PlayerView;
+import com.superdtv.app.Channel;
+import com.superdtv.app.ChannelList;
+import com.superdtv.app.CrashGuard;
+import com.superdtv.app.Dvb;
+import com.superdtv.app.DvbMatcher;
+import com.superdtv.app.KeyMap;
+import com.superdtv.app.MwEvents;
+import com.superdtv.app.NumberEntry;
+import com.superdtv.app.SystemProps;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
+/** The whole UI: live picture, a channel label and number entry. */
+public class DtvMainActivity extends Activity implements MwEvents.Listener {
+    private static final long NUMBER_TIMEOUT_MS = 2500;
+    private static final long LABEL_MS = 5000;
+    private static final long ZAP_DELAY_MS = 400;
+    /** The native stop is asynchronous: give it time to free the decoder. */
+    private static final long DVB_TO_IPTV_MS = 700;
+    private static final long IPTV_TO_DVB_MS = 400;
+    private static final long REQUIRE_STATUS_MS = 4000;
+    private static final long RETRY_MS = 5000;
+    private static final long STALL_MS = 25000;
+    private static final long STABLE_MS = 30000;
+    private static final String LAST_CHANNEL = "last_channel";
+
+    private static DtvMainActivity instance;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final NumberEntry entry = new NumberEntry();
+    private final KeyMap keys = new KeyMap();
+    private ChannelList channels = new ChannelList();
+    private Channel current;
+    private int previousNumber = -1;
+    private boolean started;
+    private ExoPlayer player;
+
+    private SurfaceView dvbSurface;
+    private PlayerView iptvView;
+    private TextView label;
+    private TextView message;
+
+    private final Runnable startCurrent = this::startCurrent;
+    private final Runnable requireStatus = Dvb::requireStatus;
+    private final Runnable startDvb = this::startDvb;
+    private final Runnable startIptv = this::startIptv;
+    private final Runnable commitNumber = this::commitNumber;
+    private final Runnable hideLabel = () -> label.setVisibility(View.GONE);
+    private final Runnable markStable = () -> CrashGuard.markStable(this);
+    private final Runnable stalled = () -> {
+        Log.w(Dvb.TAG, "IPTV stalled, reconnecting");
+        startIptv();
+    };
+
+    private final BroadcastReceiver volumeReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            Dvb.updateVolume(context);
+        }
+    };
+
+    /** The running activity while it is visible, else null. */
+    static DtvMainActivity visible() {
+        return instance != null && instance.started ? instance : null;
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        instance = this;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setContentView(R.layout.main);
+        dvbSurface = findViewById(R.id.dvb_surface);
+        iptvView = findViewById(R.id.iptv_view);
+        label = findViewById(R.id.label);
+        message = findViewById(R.id.message);
+
+        // The vendor video layer sits behind this window; a transparent surface reveals it.
+        dvbSurface.getHolder().setFormat(PixelFormat.RGBA_8888);
+        dvbSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override
+            public void surfaceCreated(SurfaceHolder holder) {
+            }
+
+            @Override
+            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                dvbSurface.post(DtvMainActivity.this::placeVideo);
+            }
+
+            @Override
+            public void surfaceDestroyed(SurfaceHolder holder) {
+            }
+        });
+
+        loadKeyConfig();
+        SystemProps.set("sys.dtv.auto.start.disable", "1");
+        startService(new Intent(this, DtvService.class));
+        Dvb.init(this);
+        loadChannels();
+    }
+
+    private void loadKeyConfig() {
+        File file = new File("/system/etc/remote_key_config.xml");
+        if (!file.canRead()) return;
+        try (InputStream in = new FileInputStream(file)) {
+            keys.addVendorConfig(readAll(in));
+        } catch (IOException e) {
+            Log.w(Dvb.TAG, "cannot read " + file, e);
+        }
+    }
+
+    private static String readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+        return out.toString("UTF-8");
+    }
+
+    private void loadChannels() {
+        try (InputStream in = getAssets().open("channels.json")) {
+            channels = ChannelList.parse(readAll(in));
+            for (String problem : channels.problems) Log.w(Dvb.TAG, "channels.json: " + problem);
+        } catch (Exception e) {
+            Log.e(Dvb.TAG, "cannot read channels.json", e);
+        }
+        if (channels.isEmpty()) {
+            // Better every scanned station than a black screen.
+            int number = 1;
+            for (DvbMatcher.Service s : Dvb.services()) {
+                channels.add(new Channel(number++, s.name, Channel.Type.DVB, s.name, null));
+            }
+        }
+        entry.setMaxDigits(channels.maxDigits());
+        current = channels.get(getPreferences(MODE_PRIVATE).getInt(LAST_CHANNEL, -1));
+        if (current == null) current = channels.first();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        IntentFilter filter = new IntentFilter("android.media.VOLUME_CHANGED_ACTION");
+        filter.addAction("android.media.STREAM_MUTE_CHANGED_ACTION");
+        registerReceiver(volumeReceiver, filter);
+        MwEvents.listen(this);
+        if (Dvb.isAvailable()) handler.postDelayed(markStable, STABLE_MS);
+        if (current == null) {
+            showMessage(getString(R.string.no_channels));
+        } else {
+            tune(current, 0);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        started = false;
+        unregisterReceiver(volumeReceiver);
+        MwEvents.listen(null);
+        stopPlayback();
+        entry.clear();
+        // A normal stop is not a crash.
+        if (Dvb.isAvailable()) CrashGuard.markStable(this);
+        handler.removeCallbacksAndMessages(null);
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (instance == this) instance = null;
+        super.onDestroy();
+    }
+
+    // Playback
+
+    private void tune(Channel channel, long delayMs) {
+        if (current != null && channel.number != current.number) previousNumber = current.number;
+        current = channel;
+        getPreferences(MODE_PRIVATE).edit().putInt(LAST_CHANNEL, channel.number).apply();
+        cancelPlayerTasks();
+        showMessage(null);
+        showLabel(channel.number + "  " + channel.name);
+        handler.postDelayed(startCurrent, delayMs);
+    }
+
+    private void cancelPlayerTasks() {
+        handler.removeCallbacks(startCurrent);
+        handler.removeCallbacks(startDvb);
+        handler.removeCallbacks(requireStatus);
+        handler.removeCallbacks(startIptv);
+        handler.removeCallbacks(stalled);
+    }
+
+    /** Also used after standby and by com.dtv.player. */
+    void resumePlayback() {
+        if (current != null) tune(current, 0);
+    }
+
+    void stopPlayback() {
+        cancelPlayerTasks();
+        releasePlayer();
+        Dvb.stop();
+    }
+
+    private void startCurrent() {
+        if (!started || current == null) return;
+        if (current.type == Channel.Type.IPTV) {
+            boolean releasedTuner = Dvb.stop();
+            releasePlayer();
+            dvbSurface.setVisibility(View.GONE);
+            iptvView.setVisibility(View.VISIBLE);
+            DtvService.publishStatus(this, 1);
+            handler.postDelayed(startIptv, releasedTuner ? DVB_TO_IPTV_MS : 0);
+        } else {
+            boolean releasedPlayer = player != null;
+            releasePlayer();
+            iptvView.setVisibility(View.GONE);
+            dvbSurface.setVisibility(View.VISIBLE);
+            handler.postDelayed(startDvb, releasedPlayer ? IPTV_TO_DVB_MS : 0);
+        }
+    }
+
+    private void startDvb() {
+        if (!started || current == null || current.type != Channel.Type.DVB) return;
+        if (!Dvb.isAvailable()) {
+            showMessage(getString(R.string.dvb_unavailable));
+            return;
+        }
+        DvbMatcher.Service service = DvbMatcher.find(Dvb.services(), current.match);
+        if (service == null) {
+            Dvb.stop();
+            Log.w(Dvb.TAG, "no scanned service named \"" + current.match + "\"");
+            showMessage(getString(R.string.not_found));
+            return;
+        }
+        placeVideo();
+        int result = Dvb.play(this, service);
+        if (result != 0) {
+            Log.w(Dvb.TAG, "tune failed: " + result);
+            showMessage(getString(result == 45 ? R.string.locked : R.string.no_signal));
+        } else {
+            handler.postDelayed(requireStatus, REQUIRE_STATUS_MS);
+        }
+    }
+
+    private void placeVideo() {
+        if (!started || dvbSurface.getWidth() == 0) return;
+        int[] location = new int[2];
+        dvbSurface.getLocationOnScreen(location);
+        Dvb.setWindow(this, location[0], location[1], dvbSurface.getWidth(), dvbSurface.getHeight());
+    }
+
+    private void startIptv() {
+        if (!started || current == null || current.type != Channel.Type.IPTV) return;
+        releasePlayer();
+        try {
+            DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                    .setUserAgent("SuperDtv")
+                    .setAllowCrossProtocolRedirects(true);
+            player = new ExoPlayer.Builder(this,
+                    new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+                    .setMediaSourceFactory(new DefaultMediaSourceFactory(
+                            new DefaultDataSource.Factory(this, http)))
+                    .build();
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(), true);
+            player.addListener(new Player.Listener() {
+                @Override
+                public void onPlaybackStateChanged(int state) {
+                    handler.removeCallbacks(stalled);
+                    if (state == Player.STATE_READY) {
+                        showMessage(null);
+                    } else if (state == Player.STATE_BUFFERING) {
+                        handler.postDelayed(stalled, STALL_MS);
+                    } else if (state == Player.STATE_ENDED) {
+                        retryIptv();
+                    }
+                }
+
+                @Override
+                public void onPlayerError(PlaybackException error) {
+                    Log.w(Dvb.TAG, "IPTV error " + error.getErrorCodeName(), error);
+                    retryIptv();
+                }
+            });
+            iptvView.setPlayer(player);
+            player.setMediaItem(MediaItem.fromUri(Uri.parse(current.url)));
+            player.setPlayWhenReady(true);
+            player.prepare();
+        } catch (RuntimeException e) {
+            Log.e(Dvb.TAG, "cannot start IPTV", e);
+            retryIptv();
+        }
+    }
+
+    private void retryIptv() {
+        showMessage(getString(R.string.iptv_error));
+        handler.removeCallbacks(stalled);
+        handler.removeCallbacks(startIptv);
+        handler.postDelayed(startIptv, RETRY_MS);
+    }
+
+    private void releasePlayer() {
+        handler.removeCallbacks(stalled);
+        if (player == null) return;
+        ExoPlayer old = player;
+        player = null;
+        try {
+            iptvView.setPlayer(null);
+            old.release();
+        } catch (RuntimeException e) {
+            Log.w(Dvb.TAG, "player release failed", e);
+        }
+    }
+
+    @Override
+    public void onPlayStatus(int status) {
+        if (current == null || current.type != Channel.Type.DVB) return;
+        DtvService.publishStatus(this, DtvService.settingsStatus(status));
+        if (status == 0) {
+            showMessage(null);
+        } else if (status == 2) {
+            showMessage(getString(R.string.no_signal));
+        } else if (status == 5) {
+            showMessage(getString(R.string.scrambled));
+        }
+    }
+
+    // Screen text
+
+    private void showLabel(String text) {
+        label.setText(text);
+        label.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideLabel);
+        handler.postDelayed(hideLabel, LABEL_MS);
+    }
+
+    private void showMessage(String text) {
+        message.setText(text);
+        message.setVisibility(text == null ? View.GONE : View.VISIBLE);
+    }
+
+    // Remote control
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        int action = keys.action(keyCode);
+        if (action == KeyMap.NONE) return super.onKeyDown(keyCode, event);
+        boolean repeat = event.getRepeatCount() > 0;
+        if (action >= 0 && action <= 9) {
+            if (!repeat) typeDigit(action);
+        } else if (action == KeyMap.CHANNEL_UP || action == KeyMap.CHANNEL_DOWN) {
+            cancelNumber();
+            if (current != null) {
+                tune(channels.step(current.number, action == KeyMap.CHANNEL_UP ? 1 : -1), ZAP_DELAY_MS);
+            }
+        } else if (action == KeyMap.OK) {
+            if (!entry.isEmpty()) {
+                commitNumber();
+            } else if (current != null) {
+                showLabel(current.number + "  " + current.name);
+            }
+        } else if (action == KeyMap.RECALL) {
+            Channel previous = channels.get(previousNumber);
+            cancelNumber();
+            if (previous != null && !repeat) tune(previous, 0);
+        } else if (action == KeyMap.VOLUME_UP || action == KeyMap.VOLUME_DOWN) {
+            ((AudioManager) getSystemService(AUDIO_SERVICE)).adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                    action == KeyMap.VOLUME_UP ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                    AudioManager.FLAG_SHOW_UI);
+        } else if (action == KeyMap.BACK) {
+            // Never leave television by accident; Home still works.
+            cancelNumber();
+            label.setVisibility(View.GONE);
+        }
+        return true;
+    }
+
+    private void typeDigit(int digit) {
+        handler.removeCallbacks(commitNumber);
+        boolean full = entry.add(digit);
+        showLabel(entry.text());
+        if (full) {
+            commitNumber();
+        } else {
+            handler.postDelayed(commitNumber, NUMBER_TIMEOUT_MS);
+        }
+    }
+
+    private void cancelNumber() {
+        handler.removeCallbacks(commitNumber);
+        entry.clear();
+    }
+
+    private void commitNumber() {
+        handler.removeCallbacks(commitNumber);
+        int number = entry.take();
+        if (number < 0) return;
+        Channel channel = channels.get(number);
+        if (channel == null) {
+            showLabel(getString(R.string.no_such_channel, number));
+        } else if (current != null && channel.number == current.number) {
+            showLabel(channel.number + "  " + channel.name);
+        } else {
+            tune(channel, 0);
+        }
+    }
+}
