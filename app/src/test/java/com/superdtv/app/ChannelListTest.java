@@ -133,6 +133,16 @@ public class ChannelListTest {
         assertEquals(3, list.size());
     }
 
+    @Test
+    public void keepsOneTypeWithItsNumbers() throws JSONException {
+        ChannelList list = ChannelList.parse(JSON).only(Channel.Type.IPTV);
+        assertEquals(1, list.size());
+        assertEquals(12, list.first().number);
+        assertEquals(12, list.step(12, 1).number);
+        assertEquals(2, list.maxDigits());
+        assertNull(list.get(1));
+    }
+
     /** The committed example and, when present, the private list must load cleanly. */
     @Test
     public void shippedFilesAreValid() throws Exception {

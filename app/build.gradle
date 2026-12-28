@@ -10,15 +10,8 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId 'com.superdtv'
-        // The box runs Android 9. Target 19 (below the minimum, which only warns) matches the
-        // vendor app and keeps the native library able to load private platform libraries.
         // Minimum 21 because Media3 needs it and gives native multidex.
         minSdk 21
-        targetSdk 19
-        versionCode 68
-        versionName '68'
-        ndk { abiFilters 'armeabi-v7a' }
     }
 
     signingConfigs {
@@ -32,19 +25,44 @@ android {
         }
     }
 
+    flavorDimensions.add('app')
+    productFlavors {
+        // Replacement for the box's DTV app: DVB and IPTV, vendor code, platform key.
+        full {
+            dimension 'app'
+            applicationId 'com.superdtv'
+            // The box runs Android 9. Target 19 (below the minimum, which only warns) matches the
+            // vendor app and keeps the native library able to load private platform libraries.
+            targetSdk 19
+            versionCode 68
+            versionName '68'
+            ndk { abiFilters 'armeabi-v7a' }
+            signingConfig signingConfigs.platform
+        }
+        // Ordinary side-by-side Android TV app: IPTV only, no vendor code, own debug key.
+        iptv {
+            dimension 'app'
+            applicationId 'pl.dziadek.itv'
+            targetSdk 28
+            versionCode 1
+            versionName '1'
+            signingConfig signingConfigs.debug
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             shrinkResources false
-            signingConfig signingConfigs.platform
         }
         debug {
-            signingConfig signingConfigs.platform
+            // Let each flavour's key apply.
+            signingConfig null
         }
     }
 
     sourceSets {
-        main {
+        full {
             java.directories.add('src/vendor/java')
             jniLibs.directories.add('src/vendor/jniLibs')
         }
@@ -76,7 +94,7 @@ def checkInputs = tasks.register('checkInputs') {
         if (!key.exists()) throw new GradleException('Signing key missing: run scripts/fetch-testkey.sh')
     }
 }
-tasks.named('preBuild') { dependsOn checkInputs }
+tasks.matching { it.name ==~ /preFull\w*Build/ }.configureEach { dependsOn checkInputs }
 
 dependencies {
     implementation 'androidx.media3:media3-exoplayer:1.5.1'

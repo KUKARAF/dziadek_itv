@@ -4,7 +4,7 @@ A homegrown replacement for the stock DTV app on an Android TV box, with IPTV ch
 
 ## Layout
 
-- `app/` - the replacement app (`com.superdtv`).
+- `app/` - two build flavours: `full`, the replacement app (`com.superdtv`), and `iptv`, a side-by-side app (below).
 - `scripts/` - fetch the vendor files and the signing key.
 - `app/src/main/assets/channels.example.json` - committed example channel list with placeholder URLs.
 - `app/src/main/assets/channels.json` - your real channel list. Git-ignored, never committed.
@@ -49,14 +49,26 @@ Needs JDK 17, an Android SDK (platform 35, `sdk.dir` in `local.properties` or `A
 ```sh
 scripts/fetch-vendor.sh /path/to/com_superdtv.apk   # default: ../tv-dtv/original/com_superdtv.apk
 scripts/fetch-testkey.sh                            # keystore in ~/.local/share/aosp-testkey
-./gradlew testDebugUnitTest assembleRelease
+./gradlew testFullDebugUnitTest assembleFullRelease
 ```
 
-The APK is `app/build/outputs/apk/release/app-release.apk`. It is signed with the public AOSP platform test key, which the box's firmware uses, so anyone can sign an update for it: do not expose the box's ADB to untrusted networks. The APK contains vendor code and your channel list, so do not publish it.
+The APK is `app/build/outputs/apk/full/release/app-full-release.apk`. It is signed with the public AOSP platform test key, which the box's firmware uses, so anyone can sign an update for it: do not expose the box's ADB to untrusted networks. The APK contains vendor code and your channel list, so do not publish it.
 
 The warning about `minSdkVersion` exceeding `targetSdkVersion` is intentional (see `app/build.gradle`).
 
-## Using it
+## IPTV-only app
+
+The `iptv` flavour (`pl.dziadek.itv`, "Dziadek TV") is an ordinary Android TV app that sits beside whatever else is installed. It shows only the `iptv` entries of `channels.json`, with their numbers. It has no vendor code or native library, asks only for network permissions, changes no system settings, and is signed with the Android debug key, so it needs none of the vendor files.
+
+```sh
+./gradlew testIptvDebugUnitTest assembleIptvRelease
+adb install app/build/outputs/apk/iptv/release/app-iptv-release.apk
+adb uninstall pl.dziadek.itv   # to remove it
+```
+
+Keys are as below, except that Back leaves the app. It plays only while on screen. The APK contains your channel list, so do not publish it.
+
+## Using it (full app)
 
 | Remote key | Action |
 | --- | --- |

@@ -59,6 +59,16 @@ public final class ChannelList {
         byNumber.put(channel.number, channel);
     }
 
+    /** A list of just the channels of one type, keeping their numbers. */
+    public ChannelList only(Channel.Type type) {
+        ChannelList result = new ChannelList();
+        for (Channel c : byNumber.values()) {
+            if (c.type == type) result.add(c);
+        }
+        result.problems.addAll(problems);
+        return result;
+    }
+
     public boolean isEmpty() {
         return byNumber.isEmpty();
     }

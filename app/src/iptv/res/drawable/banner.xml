@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV launcher banner: white "TV" on blue. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="90dp"
+    android:viewportWidth="160"
+    android:viewportHeight="90">
+    <path android:fillColor="#1565C0" android:pathData="M0,0h160v90h-160z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M38,22h40v10h-15v36h-10v-36h-15z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M82,22h11l9,32l9,-32h11l-14,46h-12z" />
+</vector>
