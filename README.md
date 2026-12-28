@@ -85,13 +85,17 @@ There is no channel scan, EPG, teletext, subtitles menu, recording or settings s
 
 If the native library crashes three times in a row, the app stops loading it until the next reboot and only IPTV works.
 
-## First install on the box
+## Trying it on the box
 
-Not yet run on hardware. Before installing:
+The vendor app is `persistent`, and Android refuses `pm install` updates of persistent apps, so the APK has to take the vendor APK's place under `/system/app`. It can be tried first without writing to `/system`, on a rooted box:
 
-1. Save the original APK and back up `/data/data/com.superdtv` (`dtv_mw*` and `shared_prefs/`). Keep ADB access working.
-2. Check where the app is installed (`adb shell pm path com.superdtv`, `adb shell dumpsys package com.superdtv`). The vendor app is `persistent`, and Android refuses `pm install` updates of persistent apps. If so, replace the APK in the system partition, with `lib/arm/libcom_superdtv_mw.so` beside it, since system-partition apps do not get libraries extracted.
-3. Do not uninstall the vendor app or clear its data: that deletes the scan.
-4. Pull `/system/etc/remote_key_config.xml` if present and try the remote's keys.
+1. Back up `/data/data/com.superdtv` (the channel scan and settings, both in `dtv_user_data/`). Keep ADB access working.
+2. Copy the APK to `/data/local/tmp`, with mode 644 and SELinux context `u:object_r:system_file:s0`.
+3. Mount a tmpfs over `/data/system/package_cache/<n>`. Otherwise the parsed manifest of the trial APK stays on disk and, being newer than the vendor APK, is applied to it after the reboot.
+4. `mount --bind` the APK over the vendor APK, then `setprop ctl.restart zygote`.
 
-Then check: the DVB picture appears (and fills the screen) with sound; switching DVB to IPTV and back; volume and mute; no-signal message; standby and wake; start after reboot.
+A reboot or power cycle brings the vendor app back. The native library is used from `/system/lib`, where the vendor firmware has it.
+
+Do not uninstall the vendor app or clear its data: that deletes the scan.
+
+This trial works on the box it was written for: DVB and IPTV tune and switch both ways. Not yet checked: the remote's own keys, standby and wake, the no-signal message, and a permanent install with start after reboot.

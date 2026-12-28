@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import com.superdtv.app.CrashGuard;
+import com.superdtv.app.Dvb;
 import com.superdtv.app.SystemProps;
 
 /** Starts television after boot, honouring the vendor app's auto-start setting. */
@@ -16,7 +17,7 @@ public class BootReceiver extends BroadcastReceiver {
                 || SystemProps.get("sys.dtv.auto.start.disable").equals("1")) {
             return;
         }
-        boolean autoStart = context.getSharedPreferences("dtv_preferences", Context.MODE_PRIVATE)
+        boolean autoStart = Dvb.vendorPrefs(context)
                 .getBoolean("AUTO_START", !SystemProps.get("persist.dtv.d.auto.start").equals("0"));
         if (autoStart) {
             context.startActivity(new Intent(context, DtvMainActivity.class)

@@ -6,6 +6,7 @@ import android.media.AudioManager;
 import android.util.Log;
 import com.superdtv.MW;
 import com.superdtv.mw_data;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -76,10 +77,14 @@ public final class Dvb {
 
         mw_data.project_config_static_info config = new mw_data.project_config_static_info();
         MW.global_get_project_config_static_info(config);
+        // The firmware property overrides the library's default, as in the vendor app.
+        String property = SystemProps.get("persist.dtv.d.ant.power.onoff.1");
+        int antennaDefault = property.equals("0") ? 0
+                : property.equals("1") ? 1 : config.ant_power_1_default_onoff;
         for (int system = 0; system < 5; system++) {
             if (MW.is_system_supportted(0, system)) {
                 MW.tuner_ter_set_antenna_power(0, system,
-                        p.getInt("ANT_POWER_0_" + system, config.ant_power_1_default_onoff));
+                        p.getInt("ANT_POWER_0_" + system, antennaDefault));
             }
         }
         MW.global_set_lcn_option(p.getBoolean("LCN", true));
@@ -96,7 +101,22 @@ public final class Dvb {
         if (MW.db_get_service_region_current_pos() != 0) MW.db_set_service_region_current_pos(0);
     }
 
-    static SharedPreferences vendorPrefs(Context context) {
+    /**
+     * The vendor app keeps its settings beside the scan database, not in shared_prefs. The
+     * File overload of getSharedPreferences is hidden from the SDK. Only ever read from it.
+     */
+    public static SharedPreferences vendorPrefs(Context context) {
+        File file = new File(context.getApplicationInfo().dataDir,
+                "dtv_user_data/dtv_preferences.xml");
+        if (file.exists()) {
+            try {
+                return (SharedPreferences) Context.class
+                        .getMethod("getSharedPreferences", File.class, int.class)
+                        .invoke(context, file, Context.MODE_PRIVATE);
+            } catch (Exception e) {
+                Log.w(TAG, "cannot read " + file, e);
+            }
+        }
         return context.getSharedPreferences("dtv_preferences", Context.MODE_PRIVATE);
     }
 
