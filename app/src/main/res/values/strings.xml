@@ -10,5 +10,7 @@
     <string name="dvb_unavailable">Telewizja z anteny nie działa.\nWyłącz i włącz dekoder.</string>
     <string name="iptv_error">Program z internetu chwilowo nie działa.\nPróbuję ponownie…</string>
     <string name="menu_title">Programy\u2003%1$d / %2$d</string>
-    <string name="menu_hint">OK: włącz\u2003\u2003Wstecz: zamknij</string>
+    <string name="menu_hint">OK: włącz\u2003\u2003◀ ▶: dźwięk\u2003\u2003Wstecz: zamknij</string>
+    <string name="menu_audio">Dźwięk: %1$s (%2$d/%3$d)</string>
+    <string name="menu_audio_unknown">Dźwięk: —</string>
 </resources>

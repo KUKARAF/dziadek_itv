@@ -16,13 +16,11 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
-import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.DefaultHttpDataSource;
-import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
 import com.superdtv.R;
+import com.superdtv.app.AudioTracks;
 import com.superdtv.app.Channel;
 import com.superdtv.app.ChannelList;
 import com.superdtv.app.ChannelMenu;
@@ -30,11 +28,14 @@ import com.superdtv.app.ChannelMenuView;
 import com.superdtv.app.ChannelSource;
 import com.superdtv.app.KeyMap;
 import com.superdtv.app.NumberEntry;
+import com.superdtv.app.Players;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * The IPTV channels of channels.json: picture, a channel label and number entry. Plays only
@@ -48,6 +49,7 @@ public class IptvActivity extends Activity {
     private static final long RETRY_MS = 5000;
     private static final long STALL_MS = 25000;
     private static final String LAST_CHANNEL = "last_channel";
+    private static final String AUDIO = "audio_";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final NumberEntry entry = new NumberEntry();
@@ -149,19 +151,18 @@ public class IptvActivity extends Activity {
         if (!started || current == null) return;
         releasePlayer();
         try {
-            DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                    .setUserAgent("SuperDtv")
-                    .setAllowCrossProtocolRedirects(true);
-            player = new ExoPlayer.Builder(this,
-                    new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
-                    .setMediaSourceFactory(new DefaultMediaSourceFactory(
-                            new DefaultDataSource.Factory(this, http)))
-                    .build();
+            player = Players.create(this);
             player.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                     .build(), true);
             player.addListener(new Player.Listener() {
+                @Override
+                public void onTracksChanged(Tracks tracks) {
+                    Players.restoreAudio(player, savedAudio());
+                    updateAudioLine();
+                }
+
                 @Override
                 public void onPlaybackStateChanged(int state) {
                     handler.removeCallbacks(stalled);
@@ -211,6 +212,38 @@ public class IptvActivity extends Activity {
         }
     }
 
+    // Sound
+
+    private String savedAudio() {
+        return current == null ? null
+                : getPreferences(MODE_PRIVATE).getString(AUDIO + current.number, null);
+    }
+
+    private void saveAudio(List<String> languages, int index) {
+        getPreferences(MODE_PRIVATE).edit()
+                .putString(AUDIO + current.number, AudioTracks.key(languages, index)).apply();
+    }
+
+    private void updateAudioLine() {
+        if (!menu.isOpen()) return;
+        if (player == null) {
+            menu.showAudio(Collections.emptyList(), -1);
+        } else {
+            menu.showAudio(Players.audioLanguages(player), Players.audioIndex(player));
+        }
+    }
+
+    private void switchAudio(int step) {
+        if (player == null) return;
+        List<String> languages = Players.audioLanguages(player);
+        if (languages.size() < 2) return;
+        int index = Math.floorMod(Players.audioIndex(player) + step, languages.size());
+        saveAudio(languages, index);
+        Players.selectAudio(player, index);
+        Log.i("SuperDtv", "audio switched to " + (index + 1) + "/" + languages.size());
+        updateAudioLine();
+    }
+
     // Screen text
 
     private void showLabel(String text) {
@@ -236,6 +269,10 @@ public class IptvActivity extends Activity {
             ChannelMenu.Result result = menu.key(keyCode, action, repeat);
             if (result == ChannelMenu.Result.IGNORE) return super.onKeyDown(keyCode, event);
             if (result == ChannelMenu.Result.STAY) return true;
+            if (result == ChannelMenu.Result.AUDIO_PREVIOUS || result == ChannelMenu.Result.AUDIO_NEXT) {
+                switchAudio(result == ChannelMenu.Result.AUDIO_NEXT ? 1 : -1);
+                return true;
+            }
             Channel chosen = result == ChannelMenu.Result.TUNE ? menu.selected() : null;
             menu.close();
             if (chosen != null) select(chosen);
@@ -254,6 +291,7 @@ public class IptvActivity extends Activity {
             } else if (current != null && !repeat) {
                 label.setVisibility(View.GONE);
                 menu.open(channels, current.number);
+                updateAudioLine();
             }
         } else if (action == KeyMap.INFO) {
             if (!entry.isEmpty()) {

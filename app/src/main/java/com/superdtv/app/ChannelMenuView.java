@@ -11,6 +11,7 @@ import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.superdtv.R;
+import java.util.List;
 
 /**
  * The channel list drawn over the picture. It never takes focus: the activity passes it the
@@ -25,6 +26,7 @@ public class ChannelMenuView extends LinearLayout {
     private static final int CURRENT = 0xFF1B5E20;
 
     private final TextView title;
+    private final TextView audio;
     private final TextView[] rows = new TextView[ROWS];
     private final Runnable idle = this::close;
     private ChannelMenu menu;
@@ -35,10 +37,11 @@ public class ChannelMenuView extends LinearLayout {
         setOrientation(VERTICAL);
         setBackgroundColor(PANEL);
         setPadding(dp(24), dp(12), dp(24), dp(12));
-        title = text(30, 52);
+        title = text(30, 48);
         title.setTextColor(SELECTED);
-        for (int i = 0; i < ROWS; i++) rows[i] = text(38, 62);
-        TextView hint = text(24, 44);
+        audio = text(38, 54);
+        for (int i = 0; i < ROWS; i++) rows[i] = text(38, 58);
+        TextView hint = text(24, 40);
         hint.setText(R.string.menu_hint);
         hint.setTextColor(0xFFCCCCCC);
         setVisibility(GONE);
@@ -89,11 +92,20 @@ public class ChannelMenuView extends LinearLayout {
 
     public ChannelMenu.Result key(int keyCode, int action, boolean repeat) {
         ChannelMenu.Result result = menu.key(keyCode, action, repeat);
-        if (result == ChannelMenu.Result.STAY) {
+        if (result == ChannelMenu.Result.STAY || result == ChannelMenu.Result.AUDIO_PREVIOUS
+                || result == ChannelMenu.Result.AUDIO_NEXT) {
             render();
             restartIdle();
         }
         return result;
+    }
+
+    /** The sound of the playing channel: track index of languages, or -1 if not known. */
+    public void showAudio(List<String> languages, int index) {
+        audio.setText(index < 0 || index >= languages.size()
+                ? getResources().getString(R.string.menu_audio_unknown)
+                : getResources().getString(R.string.menu_audio,
+                        AudioTracks.name(languages.get(index)), index + 1, languages.size()));
     }
 
     private void restartIdle() {

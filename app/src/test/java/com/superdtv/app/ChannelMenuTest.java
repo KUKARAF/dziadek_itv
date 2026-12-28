@@ -33,16 +33,12 @@ public class ChannelMenuTest {
     }
 
     @Test
-    public void arrowsFollowTheListAndChannelKeysTheNumbers() {
+    public void arrowsFollowTheList() {
         ChannelMenu menu = menu(5, 30, 9);
         press(menu, 19);
         assertEquals(20, menu.selected().number);
         press(menu, 20);
         press(menu, 20);
-        assertEquals(40, menu.selected().number);
-        press(menu, 166);
-        assertEquals(50, menu.selected().number);
-        press(menu, 167);
         assertEquals(40, menu.selected().number);
     }
 
@@ -61,19 +57,28 @@ public class ChannelMenuTest {
     }
 
     @Test
-    public void leftAndRightPage() {
+    public void channelKeysPage() {
         ChannelMenu menu = menu(20, 10, 9);
-        press(menu, 22);
+        press(menu, 166);
         assertEquals(100, menu.selected().number);
-        press(menu, 22);
-        press(menu, 22);
+        press(menu, 166);
+        press(menu, 166);
         assertEquals(200, menu.selected().number);
-        press(menu, 22);
+        press(menu, 166);
         assertEquals(10, menu.selected().number);
-        press(menu, 21);
+        press(menu, 167);
         assertEquals(200, menu.selected().number);
-        press(menu, 21);
+        press(menu, 167);
         assertEquals(110, menu.selected().number);
+    }
+
+    @Test
+    public void leftAndRightSwitchAudioWithoutMoving() {
+        ChannelMenu menu = menu(5, 30, 9);
+        assertEquals(ChannelMenu.Result.AUDIO_PREVIOUS, press(menu, 21));
+        assertEquals(ChannelMenu.Result.AUDIO_NEXT, press(menu, 22));
+        assertEquals(ChannelMenu.Result.STAY, menu.key(22, KeyMap.VOLUME_UP, true));
+        assertEquals(30, menu.selected().number);
     }
 
     @Test

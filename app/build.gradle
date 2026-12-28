@@ -75,6 +75,7 @@ android {
 
     packaging {
         jniLibs {
+            // Overridden for the full flavour below.
             useLegacyPackaging true
             // The library must stay byte-identical: the scan database is tied to it.
             keepDebugSymbols.add('**/*.so')
@@ -83,6 +84,14 @@ android {
 
     lint {
         checkReleaseBuilds false
+    }
+}
+
+// A system app's libraries are not extracted at install, so the full APK must store them
+// uncompressed to load them from itself.
+androidComponents {
+    onVariants(selector().withFlavor(new kotlin.Pair('app', 'full'))) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(false)
     }
 }
 
@@ -102,6 +111,8 @@ dependencies {
     implementation 'androidx.media3:media3-exoplayer-dash:1.5.1'
     implementation 'androidx.media3:media3-exoplayer-rtsp:1.5.1'
     implementation 'androidx.media3:media3-ui:1.5.1'
+    // FFmpeg audio decoders (GPL-3.0), built against Media3 1.5.0: keep the two in step.
+    implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1'
 
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'

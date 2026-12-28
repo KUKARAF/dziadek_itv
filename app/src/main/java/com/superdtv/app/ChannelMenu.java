@@ -12,6 +12,10 @@ public final class ChannelMenu {
         CLOSE,
         /** Close and tune to selected(). */
         TUNE,
+        /** Switch the playing channel to the previous audio track; the menu stays open. */
+        AUDIO_PREVIOUS,
+        /** Switch to the next audio track; the menu stays open. */
+        AUDIO_NEXT,
         /** Close, then treat the key as if the menu had not been open. */
         PASS,
         /** Not a menu key: leave the menu open and let the system have it. */
@@ -40,19 +44,19 @@ public final class ChannelMenu {
 
     /** action is the KeyMap action of keyCode. */
     public Result key(int keyCode, int action, boolean repeat) {
-        // The arrows follow the list on screen; channel +/- follow the channel numbers.
+        // Up/down move, channel +/- page with the channel numbers, left/right pick the sound.
         if (keyCode == KEY_DPAD_UP) {
             move(-1);
         } else if (keyCode == KEY_DPAD_DOWN) {
             move(1);
         } else if (action == KeyMap.CHANNEL_UP) {
-            move(1);
-        } else if (action == KeyMap.CHANNEL_DOWN) {
-            move(-1);
-        } else if (action == KeyMap.VOLUME_DOWN) { // left
-            page(-1);
-        } else if (action == KeyMap.VOLUME_UP) { // right
             page(1);
+        } else if (action == KeyMap.CHANNEL_DOWN) {
+            page(-1);
+        } else if (action == KeyMap.VOLUME_DOWN) { // left
+            return repeat ? Result.STAY : Result.AUDIO_PREVIOUS;
+        } else if (action == KeyMap.VOLUME_UP) { // right
+            return repeat ? Result.STAY : Result.AUDIO_NEXT;
         } else if (action == KeyMap.OK) {
             return repeat ? Result.STAY : Result.TUNE;
         } else if (action == KeyMap.BACK) {

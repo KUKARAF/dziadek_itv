@@ -11,6 +11,10 @@ A homegrown replacement for the stock DTV app on an Android TV box, with IPTV ch
 - `app/src/vendor/` - vendor classes and native library copied by `scripts/fetch-vendor.sh`. Git-ignored.
 - `decompiled/` - local-only analysis output of the original vendor APK (jadx and apktool). Git-ignored.
 
+## Audio decoding and licence
+
+IPTV audio that the box cannot decode itself (such as MPEG-1 Layer II) is decoded by FFmpeg, through [Jellyfin's build of the Media3 FFmpeg decoder](https://github.com/jellyfin/jellyfin-androidx-media) (`org.jellyfin.media3:media3-ffmpeg-decoder`). It is licensed under the GNU GPL version 3, see [`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt), so any APK built here contains GPL code and may only be distributed under its terms. The `full` APK also contains proprietary vendor code and must not be distributed at all. Polish audio is preferred where a stream has several languages.
+
 ## Decompiled code is local-only
 
 `decompiled/` contains third-party proprietary code. It must never be committed or pushed to this public repository. It is excluded by `.gitignore`; do not force-add it. Check with `git ls-files decompiled` (should print nothing) before pushing.
@@ -90,7 +94,7 @@ Keys are as below, except that Back leaves the app. It plays only while on scree
 | Recall | Previous channel |
 | Back | Dismiss the label; does not leave television |
 
-In the channel list, up/down and channel up/down move (wrapping round, repeating while held), left/right move a page, OK tunes and Back closes. It closes by itself after 15 s without a key. While a number is being typed, OK confirms the number instead.
+In the channel list, up/down move (wrapping round, repeating while held), channel up/down move a page, left/right switch the sound track of the channel that is playing (remembered for each channel; Polish unless chosen otherwise), OK tunes and Back closes. It closes by itself after 15 s without a key. While a number is being typed, OK confirms the number instead.
 
 The last channel is remembered. DVB entries match the scanned service name, ignoring case and spacing; among duplicates, free-to-air and HD win. Each `channels.json` entry keeps its number. Scanned TV services that no entry matches are listed after them, in scan order, each on the lowest number not written in `channels.json` (including skipped and unmatched entries). Radio services are never listed this way. If `channels.json` is missing or empty, every scanned service (TV and radio) is listed from 1. `adb logcat -s SuperDtv` prints the scanned service names to copy into `channels.json`, and any problems.
 
@@ -107,7 +111,7 @@ The vendor app is `persistent`, and Android refuses `pm install` updates of pers
 3. Mount a tmpfs over `/data/system/package_cache/<n>`. Otherwise the parsed manifest of the trial APK stays on disk and, being newer than the vendor APK, is applied to it after the reboot.
 4. `mount --bind` the APK over the vendor APK, then `setprop ctl.restart zygote`.
 
-A reboot or power cycle brings the vendor app back. The native library is used from `/system/lib`, where the vendor firmware has it.
+A reboot or power cycle brings the vendor app back. The APK's own copy of the native libraries is loaded (stored uncompressed, byte-identical to the vendor's).
 
 Do not uninstall the vendor app or clear its data: that deletes the scan.
 

@@ -23,12 +23,10 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
-import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.DefaultHttpDataSource;
-import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
+import com.superdtv.app.AudioTracks;
 import com.superdtv.app.Channel;
 import com.superdtv.app.ChannelList;
 import com.superdtv.app.ChannelMenu;
@@ -40,12 +38,15 @@ import com.superdtv.app.DvbMatcher;
 import com.superdtv.app.KeyMap;
 import com.superdtv.app.MwEvents;
 import com.superdtv.app.NumberEntry;
+import com.superdtv.app.Players;
 import com.superdtv.app.SystemProps;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collections;
+import java.util.List;
 
 /** The whole UI: live picture, a channel label and number entry. */
 public class DtvMainActivity extends Activity implements MwEvents.Listener {
@@ -60,6 +61,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     private static final long STALL_MS = 25000;
     private static final long STABLE_MS = 30000;
     private static final String LAST_CHANNEL = "last_channel";
+    private static final String AUDIO = "audio_";
 
     private static DtvMainActivity instance;
 
@@ -71,6 +73,10 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     private int previousNumber = -1;
     private boolean started;
     private ExoPlayer player;
+    /** The playing DVB service's audio languages; the index is -1 when nothing is tuned. */
+    private List<String> dvbAudio = Collections.emptyList();
+    private int dvbAudioIndex = -1;
+    private boolean restoreDvbAudio;
 
     private SurfaceView dvbSurface;
     private PlayerView iptvView;
@@ -217,6 +223,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         current = channel;
         getPreferences(MODE_PRIVATE).edit().putInt(LAST_CHANNEL, channel.number).apply();
         cancelPlayerTasks();
+        forgetDvbAudio();
         showMessage(null);
         Log.i(Dvb.TAG, "channel " + channel.number + " " + channel.name);
         showLabel(channel.number + "  " + channel.name);
@@ -239,6 +246,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     void stopPlayback() {
         cancelPlayerTasks();
         releasePlayer();
+        forgetDvbAudio();
         Dvb.stop();
     }
 
@@ -279,6 +287,12 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
             Log.w(Dvb.TAG, "tune failed: " + result);
             showMessage(getString(result == 45 ? R.string.locked : R.string.no_signal));
         } else {
+            Dvb.Audio audio = Dvb.audio(service);
+            dvbAudio = audio.languages;
+            dvbAudioIndex = audio.index;
+            restoreDvbAudio = true;
+            Log.i(Dvb.TAG, "DVB audio tracks " + dvbAudio + " selected=" + dvbAudioIndex);
+            updateAudioLine();
             handler.postDelayed(requireStatus, REQUIRE_STATUS_MS);
         }
     }
@@ -294,19 +308,18 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         if (!started || current == null || current.type != Channel.Type.IPTV) return;
         releasePlayer();
         try {
-            DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                    .setUserAgent("SuperDtv")
-                    .setAllowCrossProtocolRedirects(true);
-            player = new ExoPlayer.Builder(this,
-                    new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
-                    .setMediaSourceFactory(new DefaultMediaSourceFactory(
-                            new DefaultDataSource.Factory(this, http)))
-                    .build();
+            player = Players.create(this);
             player.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                     .build(), true);
             player.addListener(new Player.Listener() {
+                @Override
+                public void onTracksChanged(Tracks tracks) {
+                    Players.restoreAudio(player, savedAudio());
+                    updateAudioLine();
+                }
+
                 @Override
                 public void onPlaybackStateChanged(int state) {
                     handler.removeCallbacks(stalled);
@@ -361,11 +374,75 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         DtvService.publishStatus(this, DtvService.settingsStatus(status));
         if (status == 0) {
             showMessage(null);
+            restoreDvbAudio();
         } else if (status == 2) {
             showMessage(getString(R.string.no_signal));
         } else if (status == 5) {
             showMessage(getString(R.string.scrambled));
         }
+    }
+
+    // Sound
+
+    private String savedAudio() {
+        return current == null ? null
+                : getPreferences(MODE_PRIVATE).getString(AUDIO + current.number, null);
+    }
+
+    private void saveAudio(List<String> languages, int index) {
+        getPreferences(MODE_PRIVATE).edit()
+                .putString(AUDIO + current.number, AudioTracks.key(languages, index)).apply();
+    }
+
+    private void updateAudioLine() {
+        if (!menu.isOpen()) return;
+        if (player != null) {
+            menu.showAudio(Players.audioLanguages(player), Players.audioIndex(player));
+        } else if (dvbAudioIndex >= 0) {
+            menu.showAudio(dvbAudio, dvbAudioIndex);
+        } else {
+            menu.showAudio(Collections.emptyList(), -1);
+        }
+    }
+
+    private void switchAudio(int step) {
+        List<String> languages = player != null ? Players.audioLanguages(player) : dvbAudio;
+        int now = player != null ? Players.audioIndex(player) : dvbAudioIndex;
+        if (now < 0 || languages.size() < 2) return;
+        int index = Math.floorMod(now + step, languages.size());
+        if (player != null) {
+            Players.selectAudio(player, index);
+        } else if (!selectDvbAudio(index)) {
+            return;
+        }
+        saveAudio(languages, index);
+        Log.i(Dvb.TAG, "audio switched to " + (index + 1) + "/" + languages.size());
+        updateAudioLine();
+    }
+
+    private boolean selectDvbAudio(int index) {
+        int result = Dvb.switchAudio(index);
+        if (result != 0) {
+            Log.w(Dvb.TAG, "audio switch failed: " + result);
+            return false;
+        }
+        dvbAudioIndex = index;
+        return true;
+    }
+
+    /** The first time a tuned service plays, puts the remembered sound back. */
+    private void restoreDvbAudio() {
+        if (!restoreDvbAudio) return;
+        restoreDvbAudio = false;
+        int wanted = AudioTracks.find(dvbAudio, savedAudio());
+        if (wanted >= 0 && wanted != dvbAudioIndex) selectDvbAudio(wanted);
+        updateAudioLine();
+    }
+
+    private void forgetDvbAudio() {
+        dvbAudio = Collections.emptyList();
+        dvbAudioIndex = -1;
+        restoreDvbAudio = false;
     }
 
     // Screen text
@@ -393,6 +470,10 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
             ChannelMenu.Result result = menu.key(keyCode, action, repeat);
             if (result == ChannelMenu.Result.IGNORE) return super.onKeyDown(keyCode, event);
             if (result == ChannelMenu.Result.STAY) return true;
+            if (result == ChannelMenu.Result.AUDIO_PREVIOUS || result == ChannelMenu.Result.AUDIO_NEXT) {
+                switchAudio(result == ChannelMenu.Result.AUDIO_NEXT ? 1 : -1);
+                return true;
+            }
             Channel chosen = result == ChannelMenu.Result.TUNE ? menu.selected() : null;
             menu.close();
             if (chosen != null) select(chosen);
@@ -411,6 +492,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
             } else if (current != null && !repeat) {
                 label.setVisibility(View.GONE);
                 menu.open(channels, current.number);
+                updateAudioLine();
             }
         } else if (action == KeyMap.INFO) {
             if (!entry.isEmpty()) {

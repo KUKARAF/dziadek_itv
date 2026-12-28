@@ -172,6 +172,38 @@ public final class Dvb {
         return result;
     }
 
+    /** A service's audio tracks and which one is selected, -1 if there are none. */
+    public static final class Audio {
+        public final List<String> languages = new ArrayList<>();
+        public int index = -1;
+    }
+
+    public static Audio audio(DvbMatcher.Service service) {
+        Audio audio = new Audio();
+        if (!isAvailable()) return audio;
+        mw_data.service info = new mw_data.service();
+        if (MW.db_get_service_info(service.type, service.index, info) != 0 || info.audio_info == null) {
+            return audio;
+        }
+        for (mw_data.aud_info track : info.audio_info) {
+            String language = track.ISO_639_language_code;
+            audio.languages.add(language == null ? "" : language.replace("\0", "").trim());
+        }
+        if (!audio.languages.isEmpty()) {
+            audio.index = info.audio_index >= 0 && info.audio_index < audio.languages.size()
+                    ? info.audio_index : 0;
+        }
+        return audio;
+    }
+
+    /**
+     * Switches the playing service's sound, as the vendor app's audio dialog did. Nothing is
+     * saved to the scan database. Returns the middleware result, 0 OK.
+     */
+    public static int switchAudio(int index) {
+        return isAvailable() && playing ? MW.ts_player_play_switch_audio_pid(index) : -1;
+    }
+
     /** Asks for a play status event, in case the status did not change on tuning. */
     public static void requireStatus() {
         if (isAvailable()) MW.ts_player_require_play_status();
