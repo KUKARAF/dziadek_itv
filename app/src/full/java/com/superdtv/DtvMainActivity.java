@@ -35,6 +35,7 @@ import com.superdtv.app.ChannelSource;
 import com.superdtv.app.CrashGuard;
 import com.superdtv.app.Dvb;
 import com.superdtv.app.DvbMatcher;
+import com.superdtv.app.IptvStatus;
 import com.superdtv.app.KeyMap;
 import com.superdtv.app.MwEvents;
 import com.superdtv.app.NumberEntry;
@@ -83,6 +84,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     private TextView label;
     private TextView message;
     private ChannelMenuView menu;
+    private IptvStatus status;
 
     private final Runnable startCurrent = this::startCurrent;
     private final Runnable requireStatus = Dvb::requireStatus;
@@ -119,6 +121,8 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         label = findViewById(R.id.label);
         message = findViewById(R.id.message);
         menu = findViewById(R.id.menu);
+        menu.setCovered(message);
+        status = new IptvStatus(message);
 
         // The vendor video layer sits behind this window; a transparent surface reveals it.
         dvbSurface.getHolder().setFormat(PixelFormat.RGBA_8888);
@@ -225,6 +229,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         cancelPlayerTasks();
         forgetDvbAudio();
         showMessage(null);
+        if (channel.type == Channel.Type.IPTV) status.connecting();
         Log.i(Dvb.TAG, "channel " + channel.number + " " + channel.name);
         showLabel(channel.number + "  " + channel.name);
         handler.postDelayed(startCurrent, delayMs);
@@ -246,6 +251,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     void stopPlayback() {
         cancelPlayerTasks();
         releasePlayer();
+        showMessage(null);
         forgetDvbAudio();
         Dvb.stop();
     }
@@ -307,6 +313,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     private void startIptv() {
         if (!started || current == null || current.type != Channel.Type.IPTV) return;
         releasePlayer();
+        status.connecting();
         try {
             player = Players.create(this);
             player.setAudioAttributes(new AudioAttributes.Builder()
@@ -326,16 +333,18 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
                     if (state == Player.STATE_READY) {
                         showMessage(null);
                     } else if (state == Player.STATE_BUFFERING) {
+                        status.connecting();
                         handler.postDelayed(stalled, STALL_MS);
                     } else if (state == Player.STATE_ENDED) {
-                        retryIptv();
+                        retryIptv(null);
                     }
                 }
 
                 @Override
                 public void onPlayerError(PlaybackException error) {
-                    Log.w(Dvb.TAG, "IPTV error " + error.getErrorCodeName(), error);
-                    retryIptv();
+                    // No stack trace: HTTP errors may carry the stream address.
+                    Log.w(Dvb.TAG, "IPTV error " + error.getErrorCodeName());
+                    retryIptv(error);
                 }
             });
             iptvView.setPlayer(player);
@@ -343,13 +352,14 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
             player.setPlayWhenReady(true);
             player.prepare();
         } catch (RuntimeException e) {
-            Log.e(Dvb.TAG, "cannot start IPTV", e);
-            retryIptv();
+            Log.e(Dvb.TAG, "cannot start IPTV: " + e.getClass().getSimpleName());
+            retryIptv(e);
         }
     }
 
-    private void retryIptv() {
-        showMessage(getString(R.string.iptv_error));
+    /** error is null when the stream just ended. */
+    private void retryIptv(Throwable error) {
+        status.failed(error, RETRY_MS);
         handler.removeCallbacks(stalled);
         handler.removeCallbacks(startIptv);
         handler.postDelayed(startIptv, RETRY_MS);
@@ -455,6 +465,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     }
 
     private void showMessage(String text) {
+        status.clear();
         message.setText(text);
         message.setVisibility(text == null ? View.GONE : View.VISIBLE);
     }

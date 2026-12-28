@@ -26,6 +26,7 @@ import com.superdtv.app.ChannelList;
 import com.superdtv.app.ChannelMenu;
 import com.superdtv.app.ChannelMenuView;
 import com.superdtv.app.ChannelSource;
+import com.superdtv.app.IptvStatus;
 import com.superdtv.app.KeyMap;
 import com.superdtv.app.NumberEntry;
 import com.superdtv.app.Players;
@@ -64,6 +65,7 @@ public class IptvActivity extends Activity {
     private TextView label;
     private TextView message;
     private ChannelMenuView menu;
+    private IptvStatus status;
 
     private final Runnable startPlayer = this::startPlayer;
     private final Runnable commitNumber = this::commitNumber;
@@ -82,6 +84,8 @@ public class IptvActivity extends Activity {
         label = findViewById(R.id.label);
         message = findViewById(R.id.message);
         menu = findViewById(R.id.menu);
+        menu.setCovered(message);
+        status = new IptvStatus(message);
         loadKeyConfig();
         loadChannels();
     }
@@ -129,6 +133,7 @@ public class IptvActivity extends Activity {
         started = false;
         menu.close();
         releasePlayer();
+        status.clear();
         entry.clear();
         handler.removeCallbacksAndMessages(null);
         super.onStop();
@@ -143,6 +148,7 @@ public class IptvActivity extends Activity {
         handler.removeCallbacks(startPlayer);
         releasePlayer();
         showMessage(null);
+        status.connecting();
         showLabel(channel.number + "  " + channel.name);
         handler.postDelayed(startPlayer, delayMs);
     }
@@ -150,6 +156,7 @@ public class IptvActivity extends Activity {
     private void startPlayer() {
         if (!started || current == null) return;
         releasePlayer();
+        status.connecting();
         try {
             player = Players.create(this);
             player.setAudioAttributes(new AudioAttributes.Builder()
@@ -169,9 +176,10 @@ public class IptvActivity extends Activity {
                     if (state == Player.STATE_READY) {
                         showMessage(null);
                     } else if (state == Player.STATE_BUFFERING) {
+                        status.connecting();
                         handler.postDelayed(stalled, STALL_MS);
                     } else if (state == Player.STATE_ENDED) {
-                        retry();
+                        retry(null);
                     }
                 }
 
@@ -179,7 +187,7 @@ public class IptvActivity extends Activity {
                 public void onPlayerError(PlaybackException error) {
                     // No stack trace: HTTP errors may carry the stream address.
                     Log.w(TAG, "playback error " + error.getErrorCodeName());
-                    retry();
+                    retry(error);
                 }
             });
             iptvView.setPlayer(player);
@@ -188,12 +196,13 @@ public class IptvActivity extends Activity {
             player.prepare();
         } catch (RuntimeException e) {
             Log.e(TAG, "cannot start playback: " + e.getClass().getSimpleName());
-            retry();
+            retry(e);
         }
     }
 
-    private void retry() {
-        showMessage(getString(R.string.iptv_error));
+    /** error is null when the stream just ended. */
+    private void retry(Throwable error) {
+        status.failed(error, RETRY_MS);
         handler.removeCallbacks(stalled);
         handler.removeCallbacks(startPlayer);
         handler.postDelayed(startPlayer, RETRY_MS);
@@ -254,6 +263,7 @@ public class IptvActivity extends Activity {
     }
 
     private void showMessage(String text) {
+        status.clear();
         message.setText(text);
         message.setVisibility(text == null ? View.GONE : View.VISIBLE);
     }

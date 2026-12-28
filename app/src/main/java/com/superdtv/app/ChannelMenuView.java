@@ -8,6 +8,7 @@ import android.util.AttributeSet;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.superdtv.R;
@@ -31,6 +32,7 @@ public class ChannelMenuView extends LinearLayout {
     private final Runnable idle = this::close;
     private ChannelMenu menu;
     private int currentNumber;
+    private View covered;
 
     public ChannelMenuView(Context context, AttributeSet attributes) {
         super(context, attributes);
@@ -64,6 +66,11 @@ public class ChannelMenuView extends LinearLayout {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    /** A view to keep out of sight while the list is open, whatever its own visibility. */
+    public void setCovered(View view) {
+        covered = view;
+    }
+
     public boolean isOpen() {
         return menu != null;
     }
@@ -74,6 +81,7 @@ public class ChannelMenuView extends LinearLayout {
         menu = new ChannelMenu(channels.all(), currentNumber, ROWS);
         render();
         setVisibility(VISIBLE);
+        if (covered != null) covered.setAlpha(0);
         restartIdle();
         Log.i(TAG, "channel list opened on " + currentNumber);
     }
@@ -83,6 +91,7 @@ public class ChannelMenuView extends LinearLayout {
         removeCallbacks(idle);
         menu = null;
         setVisibility(GONE);
+        if (covered != null) covered.setAlpha(1);
     }
 
     /** The channel to tune to after ChannelMenu.Result.TUNE; read before close(). */
