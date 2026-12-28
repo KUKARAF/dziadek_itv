@@ -1,0 +1,1 @@
+{"channels":[{"number":1,"name":"TVP1","type":"dvb","match":"TVP1"},{"number":2,"name":"Example IPTV","type":"iptv","url":"https://example.com/stream.m3u8"}]}

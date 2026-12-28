@@ -1,0 +1,27 @@
+# Third-party proprietary decompiled code: local only, never commit
+decompiled/
+
+# Binaries and packages
+*.apk
+*.so
+*.dex
+*.aab
+
+# Signing material
+*.jks
+*.keystore
+*.pk8
+*.pem
+
+# Build outputs and local tooling config
+build/
+.gradle/
+local.properties
+
+# Private channel list (copy channels.example.json to create it)
+app/src/main/assets/channels.json
+
+# Editor / OS noise
+.idea/
+*.iml
+.DS_Store
