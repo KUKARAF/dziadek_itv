@@ -48,8 +48,13 @@ public final class ChannelList {
             } else {
                 String name = o.optString("name").trim();
                 if (name.isEmpty()) name = dvb ? target : "IPTV " + number;
+                String guideId = dvb ? "" : o.optString("epgStreamId").trim();
+                if (!guideId.isEmpty() && !guideId.matches("\\d+")) {
+                    list.problems.add("entry " + i + ": epgStreamId must be a number, ignored");
+                    guideId = "";
+                }
                 list.add(new Channel(number, name, dvb ? Channel.Type.DVB : Channel.Type.IPTV,
-                        dvb ? target : null, dvb ? null : target));
+                        dvb ? target : null, dvb ? null : target, guideId.isEmpty() ? null : guideId));
             }
         }
         return list;

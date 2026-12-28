@@ -15,6 +15,7 @@ public class KeyMapTest {
         assertEquals(KeyMap.NONE, keys.action(24));
         assertEquals(KeyMap.OK, keys.action(160));
         assertEquals(KeyMap.INFO, keys.action(165));
+        assertEquals(KeyMap.GUIDE, keys.action(172));
     }
 
     @Test

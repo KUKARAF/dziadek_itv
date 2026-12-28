@@ -11,8 +11,15 @@ public final class Channel {
     public final String match;
     /** IPTV: stream address. */
     public final String url;
+    /** IPTV: the stream whose guide to show, if not this one's own; else null. */
+    public final String epgStreamId;
 
     public Channel(int number, String name, Type type, String match, String url) {
+        this(number, name, type, match, url, null);
+    }
+
+    public Channel(int number, String name, Type type, String match, String url, String epgStreamId) {
+        this.epgStreamId = epgStreamId;
         this.number = number;
         this.name = name;
         this.type = type;

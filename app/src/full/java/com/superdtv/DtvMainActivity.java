@@ -35,6 +35,12 @@ import com.superdtv.app.ChannelSource;
 import com.superdtv.app.CrashGuard;
 import com.superdtv.app.Dvb;
 import com.superdtv.app.DvbMatcher;
+import com.superdtv.app.GuideCache;
+import com.superdtv.app.GuideStore;
+import com.superdtv.app.GuideSweep;
+import com.superdtv.app.GuideView;
+import com.superdtv.app.InfoBarView;
+import com.superdtv.app.Xtream;
 import com.superdtv.app.IptvStatus;
 import com.superdtv.app.KeyMap;
 import com.superdtv.app.MwEvents;
@@ -48,6 +54,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** The whole UI: live picture, a channel label and number entry. */
 public class DtvMainActivity extends Activity implements MwEvents.Listener {
@@ -61,6 +69,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     private static final long RETRY_MS = 5000;
     private static final long STALL_MS = 25000;
     private static final long STABLE_MS = 30000;
+    private static final long HARVEST_MS = 15000;
     private static final String LAST_CHANNEL = "last_channel";
     private static final String AUDIO = "audio_";
 
@@ -84,8 +93,26 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     private TextView label;
     private TextView message;
     private ChannelMenuView menu;
+    private InfoBarView infoBar;
+    private GuideView guideView;
+    private GuideCache guide;
+    /** Apart from handler, which is cleared on stop: a lost answer would never be asked again. */
+    private final Handler guideResults = new Handler(Looper.getMainLooper());
+    private GuideSweep sweep;
+    private final ExecutorService iptvGuideThreads = Executors.newFixedThreadPool(2);
+    private final ExecutorService dvbGuideThread = Executors.newSingleThreadExecutor();
     private IptvStatus status;
 
+    /** While an antenna channel plays, keeps what arrives for every channel on its multiplex. */
+    private final Runnable harvest = new Runnable() {
+        @Override
+        public void run() {
+            for (Channel c : channels.all()) {
+                if (c.type == Channel.Type.DVB) guide.get(c, true);
+            }
+            handler.postDelayed(this, HARVEST_MS);
+        }
+    };
     private final Runnable startCurrent = this::startCurrent;
     private final Runnable requireStatus = Dvb::requireStatus;
     private final Runnable startDvb = this::startDvb;
@@ -122,6 +149,17 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         message = findViewById(R.id.message);
         menu = findViewById(R.id.menu);
         menu.setCovered(message);
+        infoBar = findViewById(R.id.info_bar);
+        guideView = findViewById(R.id.guide);
+        guideView.setCovered(message);
+        guide = new GuideCache(new Xtream(), (channel, whole) -> Dvb.programmes(channel.match, whole),
+                iptvGuideThreads, dvbGuideThread, guideResults::post, System::currentTimeMillis);
+        guide.setStore(new GuideStore(new File(getFilesDir(), "dvb_guide.json"), dvbGuideThread));
+        sweep = new GuideSweep(handler, guide);
+        guide.setListener(() -> {
+            infoBar.update();
+            guideView.update();
+        });
         status = new IptvStatus(message);
 
         // The vendor video layer sits behind this window; a transparent surface reveals it.
@@ -203,6 +241,8 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     protected void onStop() {
         started = false;
         menu.close();
+        guideView.close();
+        infoBar.hide();
         unregisterReceiver(volumeReceiver);
         MwEvents.listen(null);
         stopPlayback();
@@ -216,6 +256,9 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     @Override
     protected void onDestroy() {
         if (instance == this) instance = null;
+        guideResults.removeCallbacksAndMessages(null);
+        iptvGuideThreads.shutdownNow();
+        dvbGuideThread.shutdownNow();
         super.onDestroy();
     }
 
@@ -230,12 +273,14 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         showMessage(null);
         if (channel.type == Channel.Type.IPTV) status.connecting();
         Log.i(Dvb.TAG, "channel " + channel.number + " " + channel.name);
-        showLabel(channel.number + "  " + channel.name);
+        showInfo(channel);
         handler.postDelayed(startCurrent, delayMs);
     }
 
     private void cancelPlayerTasks() {
         handler.removeCallbacks(startCurrent);
+        handler.removeCallbacks(harvest);
+        sweep.stop();
         handler.removeCallbacks(startDvb);
         handler.removeCallbacks(requireStatus);
         handler.removeCallbacks(startIptv);
@@ -264,12 +309,14 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
             iptvView.setVisibility(View.VISIBLE);
             DtvService.publishStatus(this, 1);
             handler.postDelayed(startIptv, releasedTuner ? DVB_TO_IPTV_MS : 0);
+            if (Dvb.isAvailable()) sweep.start(channels.all());
         } else {
             boolean releasedPlayer = player != null;
             releasePlayer();
             iptvView.setVisibility(View.GONE);
             dvbSurface.setVisibility(View.VISIBLE);
             handler.postDelayed(startDvb, releasedPlayer ? IPTV_TO_DVB_MS : 0);
+            handler.postDelayed(harvest, HARVEST_MS);
         }
     }
 
@@ -391,6 +438,13 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         }
     }
 
+    @Override
+    public void onGuideUpdate() {
+        guide.expireDvb();
+        infoBar.update();
+        guideView.update();
+    }
+
     // Sound
 
     private String savedAudio() {
@@ -457,10 +511,17 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     // Screen text
 
     private void showLabel(String text) {
+        infoBar.hide();
         label.setText(text);
         label.setVisibility(View.VISIBLE);
         handler.removeCallbacks(hideLabel);
         handler.postDelayed(hideLabel, LABEL_MS);
+    }
+
+    private void showInfo(Channel channel) {
+        handler.removeCallbacks(hideLabel);
+        label.setVisibility(View.GONE);
+        infoBar.show(guide, channel);
     }
 
     private void showMessage(String text) {
@@ -474,8 +535,19 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         int action = keys.action(keyCode);
-        if (action == KeyMap.NONE) return super.onKeyDown(keyCode, event);
         boolean repeat = event.getRepeatCount() > 0;
+        if (action == KeyMap.NONE) {
+            if (!repeat) Log.i(Dvb.TAG, "unhandled key " + keyCode);
+            return super.onKeyDown(keyCode, event);
+        }
+        if (guideView.isOpen()) {
+            ChannelMenu.Result result = guideView.key(keyCode, action, repeat);
+            if (result == ChannelMenu.Result.STAY) return true;
+            Channel chosen = result == ChannelMenu.Result.TUNE ? guideView.selected() : null;
+            guideView.close();
+            if (chosen != null) select(chosen);
+            if (result != ChannelMenu.Result.PASS) return true;
+        }
         if (menu.isOpen()) {
             ChannelMenu.Result result = menu.key(keyCode, action, repeat);
             if (result == ChannelMenu.Result.IGNORE) return super.onKeyDown(keyCode, event);
@@ -501,6 +573,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
                 if (!repeat) commitNumber();
             } else if (current != null && !repeat) {
                 label.setVisibility(View.GONE);
+                infoBar.hide();
                 menu.open(channels, current.number);
                 updateAudioLine();
             }
@@ -508,7 +581,14 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
             if (!entry.isEmpty()) {
                 commitNumber();
             } else if (current != null) {
-                showLabel(current.number + "  " + current.name);
+                showInfo(current);
+            }
+        } else if (action == KeyMap.GUIDE) {
+            if (current != null && !repeat) {
+                cancelNumber();
+                label.setVisibility(View.GONE);
+                infoBar.hide();
+                guideView.open(guide, channels, current.number);
             }
         } else if (action == KeyMap.RECALL) {
             Channel previous = channels.get(previousNumber);
@@ -522,6 +602,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
             // Never leave television by accident; Home still works.
             cancelNumber();
             label.setVisibility(View.GONE);
+            infoBar.hide();
         }
         return true;
     }
@@ -557,7 +638,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     /** A channel chosen by number or from the menu. */
     private void select(Channel channel) {
         if (current != null && channel.number == current.number) {
-            showLabel(channel.number + "  " + channel.name);
+            showInfo(channel);
         } else {
             tune(channel, 0);
         }

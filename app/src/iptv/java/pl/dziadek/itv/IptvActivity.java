@@ -26,6 +26,10 @@ import com.superdtv.app.ChannelList;
 import com.superdtv.app.ChannelMenu;
 import com.superdtv.app.ChannelMenuView;
 import com.superdtv.app.ChannelSource;
+import com.superdtv.app.GuideCache;
+import com.superdtv.app.GuideView;
+import com.superdtv.app.InfoBarView;
+import com.superdtv.app.Xtream;
 import com.superdtv.app.IptvStatus;
 import com.superdtv.app.KeyMap;
 import com.superdtv.app.NumberEntry;
@@ -37,6 +41,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * The IPTV channels of channels.json: picture, a channel label and number entry. Plays only
@@ -65,6 +71,12 @@ public class IptvActivity extends Activity {
     private TextView label;
     private TextView message;
     private ChannelMenuView menu;
+    private InfoBarView infoBar;
+    private GuideView guideView;
+    private GuideCache guide;
+    /** Apart from handler, which is cleared on stop: a lost answer would never be asked again. */
+    private final Handler guideResults = new Handler(Looper.getMainLooper());
+    private final ExecutorService iptvGuideThreads = Executors.newFixedThreadPool(2);
     private IptvStatus status;
 
     private final Runnable startPlayer = this::startPlayer;
@@ -85,6 +97,15 @@ public class IptvActivity extends Activity {
         message = findViewById(R.id.message);
         menu = findViewById(R.id.menu);
         menu.setCovered(message);
+        infoBar = findViewById(R.id.info_bar);
+        guideView = findViewById(R.id.guide);
+        guideView.setCovered(message);
+        guide = new GuideCache(new Xtream(), null, iptvGuideThreads, null, guideResults::post,
+                System::currentTimeMillis);
+        guide.setListener(() -> {
+            infoBar.update();
+            guideView.update();
+        });
         status = new IptvStatus(message);
         loadKeyConfig();
         loadChannels();
@@ -131,11 +152,20 @@ public class IptvActivity extends Activity {
     protected void onStop() {
         started = false;
         menu.close();
+        guideView.close();
+        infoBar.hide();
         releasePlayer();
         status.clear();
         entry.clear();
         handler.removeCallbacksAndMessages(null);
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        guideResults.removeCallbacksAndMessages(null);
+        iptvGuideThreads.shutdownNow();
+        super.onDestroy();
     }
 
     // Playback
@@ -148,7 +178,7 @@ public class IptvActivity extends Activity {
         releasePlayer();
         showMessage(null);
         status.connecting();
-        showLabel(channel.number + "  " + channel.name);
+        showInfo(channel);
         handler.postDelayed(startPlayer, delayMs);
     }
 
@@ -255,10 +285,17 @@ public class IptvActivity extends Activity {
     // Screen text
 
     private void showLabel(String text) {
+        infoBar.hide();
         label.setText(text);
         label.setVisibility(View.VISIBLE);
         handler.removeCallbacks(hideLabel);
         handler.postDelayed(hideLabel, LABEL_MS);
+    }
+
+    private void showInfo(Channel channel) {
+        handler.removeCallbacks(hideLabel);
+        label.setVisibility(View.GONE);
+        infoBar.show(guide, channel);
     }
 
     private void showMessage(String text) {
@@ -272,8 +309,19 @@ public class IptvActivity extends Activity {
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         int action = keys.action(keyCode);
-        if (action == KeyMap.NONE) return super.onKeyDown(keyCode, event);
         boolean repeat = event.getRepeatCount() > 0;
+        if (action == KeyMap.NONE) {
+            if (!repeat) Log.i("SuperDtv", "unhandled key " + keyCode);
+            return super.onKeyDown(keyCode, event);
+        }
+        if (guideView.isOpen()) {
+            ChannelMenu.Result result = guideView.key(keyCode, action, repeat);
+            if (result == ChannelMenu.Result.STAY) return true;
+            Channel chosen = result == ChannelMenu.Result.TUNE ? guideView.selected() : null;
+            guideView.close();
+            if (chosen != null) select(chosen);
+            if (result != ChannelMenu.Result.PASS) return true;
+        }
         if (menu.isOpen()) {
             ChannelMenu.Result result = menu.key(keyCode, action, repeat);
             if (result == ChannelMenu.Result.IGNORE) return super.onKeyDown(keyCode, event);
@@ -299,6 +347,7 @@ public class IptvActivity extends Activity {
                 if (!repeat) commitNumber();
             } else if (current != null && !repeat) {
                 label.setVisibility(View.GONE);
+                infoBar.hide();
                 menu.open(channels, current.number);
                 updateAudioLine();
             }
@@ -306,7 +355,14 @@ public class IptvActivity extends Activity {
             if (!entry.isEmpty()) {
                 commitNumber();
             } else if (current != null) {
-                showLabel(current.number + "  " + current.name);
+                showInfo(current);
+            }
+        } else if (action == KeyMap.GUIDE) {
+            if (current != null && !repeat) {
+                cancelNumber();
+                label.setVisibility(View.GONE);
+                infoBar.hide();
+                guideView.open(guide, channels, current.number);
             }
         } else if (action == KeyMap.RECALL) {
             Channel previous = channels.get(previousNumber);
@@ -317,7 +373,11 @@ public class IptvActivity extends Activity {
                     action == KeyMap.VOLUME_UP ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
                     AudioManager.FLAG_SHOW_UI);
         } else if (action == KeyMap.BACK) {
-            finish();
+            if (infoBar.isShown()) {
+                infoBar.hide();
+            } else {
+                finish();
+            }
         }
         return true;
     }
@@ -353,7 +413,7 @@ public class IptvActivity extends Activity {
     /** A channel chosen by number or from the menu. */
     private void select(Channel channel) {
         if (current != null && channel.number == current.number) {
-            showLabel(channel.number + "  " + channel.name);
+            showInfo(channel);
         } else {
             tune(channel, 0);
         }

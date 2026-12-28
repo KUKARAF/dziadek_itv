@@ -12,4 +12,11 @@
     <string name="menu_hint">OK: włącz\u2003\u2003◀ ▶: dźwięk\u2003\u2003Wstecz: zamknij</string>
     <string name="menu_audio">Dźwięk: %1$s (%2$d/%3$d)</string>
     <string name="menu_audio_unknown">Dźwięk: —</string>
+    <string name="no_guide">Brak informacji o programie</string>
+    <string name="guide_loading">Wczytywanie…</string>
+    <string name="guide_next">Potem %1$s  %2$s</string>
+    <string name="left_minutes">jeszcze %1$d min</string>
+    <string name="left_hours">jeszcze %1$d godz. %2$d min</string>
+    <string name="guide_title">Program telewizyjny</string>
+    <string name="guide_hint">▲▼: kanał\u2003\u2003OK: włącz\u2003\u2003Wstecz: zamknij</string>
 </resources>

@@ -8,8 +8,10 @@ import com.superdtv.MW;
 import com.superdtv.mw_data;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TimeZone;
 
 /**
@@ -23,6 +25,8 @@ public final class Dvb {
     private static boolean tried;
     private static boolean available;
     private static boolean playing;
+    /** The zone the middleware writes times in, minutes east of UTC. */
+    private static int zoneMinutes;
 
     private Dvb() {
     }
@@ -68,7 +72,8 @@ public final class Dvb {
         SharedPreferences p = vendorPrefs(context);
         MW.global_set_system_ISO_639_Language_Code(
                 context.getResources().getConfiguration().locale.getISO3Language());
-        MW.global_set_time_zone(TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000);
+        zoneMinutes = currentZoneMinutes();
+        MW.global_set_time_zone(zoneMinutes);
         MW.global_set_default_audio_ISO_639_Language_Code(
                 p.getString("FIRST_AUDIO_LANGUAGE", "pol"),
                 p.getString("SECOND_AUDIO_LANGUAGE", "pol"), false);
@@ -202,6 +207,118 @@ public final class Dvb {
      */
     public static int switchAudio(int index) {
         return isAvailable() && playing ? MW.ts_player_play_switch_audio_pid(index) : -1;
+    }
+
+    private static int currentZoneMinutes() {
+        return TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
+    }
+
+    /**
+     * The guide the box has received for the service of this name: what is on and what follows,
+     * and with full also today's and tomorrow's schedule. Reads only. Call from one thread.
+     */
+    public static List<Programme> programmes(String match, boolean full) {
+        List<Programme> result = new ArrayList<>();
+        DvbMatcher.Service service = DvbMatcher.find(services(), match);
+        mw_data.service info = new mw_data.service();
+        if (service == null || MW.db_get_service_info(service.type, service.index, info) != 0) {
+            return result;
+        }
+        if (currentZoneMinutes() != zoneMinutes) { // summer time began or ended
+            zoneMinutes = currentZoneMinutes();
+            MW.global_set_time_zone(zoneMinutes);
+        }
+        mw_data.epg_pf_event now = new mw_data.epg_pf_event();
+        mw_data.epg_pf_event next = new mw_data.epg_pf_event();
+        if (MW.epg_get_pf_event(info, now, next) == 0) {
+            add(result, now);
+            add(result, next);
+        }
+        mw_data.date today = new mw_data.date();
+        if (full && MW.get_date(0, null, today) == 0) {
+            for (int day = 0; day <= 1; day++) addDay(result, info, today, day);
+        }
+        return result;
+    }
+
+    private static void addDay(List<Programme> result, mw_data.service info, mw_data.date today, int day) {
+        int[] ids;
+        try {
+            int count = MW.epg_lock_get_schedule_event_count(day, info, today);
+            ids = new int[Math.max(0, count)];
+            for (int i = 0; i < ids.length; i++) {
+                ids[i] = MW.epg_lock_get_schedule_event_id_by_index(day, i, info, today);
+            }
+        } finally {
+            MW.epg_unlock_schedule_event();
+        }
+        mw_data.epg_schedule_event e = new mw_data.epg_schedule_event();
+        for (int id : ids) {
+            if (MW.epg_get_schedule_event_by_event_id(day, id, info, today, e) != 0) continue;
+            add(result, e.event_name,
+                    Schedule.epoch(e.start_year, e.start_month, e.start_day, e.start_hour,
+                            e.start_minute, zoneMinutes),
+                    Schedule.epoch(e.end_year, e.end_month, e.end_day, e.end_hour, e.end_minute,
+                            zoneMinutes));
+        }
+    }
+
+    private static void add(List<Programme> result, mw_data.epg_pf_event e) {
+        add(result, e.event_name,
+                Schedule.epoch(e.start_year, e.start_month, e.start_day, e.start_hour,
+                        e.start_minute, zoneMinutes),
+                Schedule.epoch(e.end_year, e.end_month, e.end_day, e.end_hour, e.end_minute,
+                        zoneMinutes));
+    }
+
+    private static void add(List<Programme> result, String name, long start, long end) {
+        if (name == null) return;
+        String title = name.replace("\0", "").trim();
+        if (!title.isEmpty() && end > start) result.add(new Programme(start, end, title));
+    }
+
+    /** A terrestrial multiplex and the listed channels it carries. */
+    public static final class Mux {
+        public final int system;
+        public final int tp;
+        public final List<Channel> channels = new ArrayList<>();
+
+        private Mux(int system, int tp) {
+            this.system = system;
+            this.tp = tp;
+        }
+    }
+
+    /** The multiplexes of these DVB channels. Reads only. */
+    public static List<Mux> muxes(List<Channel> channels) {
+        Map<String, Mux> result = new LinkedHashMap<>();
+        List<DvbMatcher.Service> services = services();
+        for (Channel c : channels) {
+            DvbMatcher.Service service = DvbMatcher.find(services, c.match);
+            mw_data.service info = new mw_data.service();
+            // 0 is DVB-T; nothing else has been tried.
+            if (service == null || MW.db_get_service_info(service.type, service.index, info) != 0
+                    || info.system_type != 0) {
+                continue;
+            }
+            String key = info.system_type + "/" + info.tp_index;
+            Mux mux = result.get(key);
+            if (mux == null) result.put(key, mux = new Mux(info.system_type, info.tp_index));
+            mux.channels.add(c);
+        }
+        return new ArrayList<>(result.values());
+    }
+
+    /**
+     * Tunes to a multiplex without playing anything, so that its guide arrives. Only while
+     * nothing plays. Nothing is saved to the scan database.
+     */
+    public static boolean lock(Mux mux) {
+        return isAvailable() && !playing && MW.tuner_ter_lock_tp(0, mux.system, mux.tp, false) == 0;
+    }
+
+    public static void unlock(Mux mux) {
+        if (isAvailable()) MW.tuner_unlock_tp(0, mux.system, false);
     }
 
     /** Asks for a play status event, in case the status did not change on tuning. */

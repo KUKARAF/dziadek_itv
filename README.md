@@ -45,6 +45,7 @@ Then edit `channels.json`. Schema:
 - `number` - channel number, unique across DVB and IPTV entries.
 - `name` - display name.
 - `type` - `dvb` (uses `match`) or `iptv` (uses `url`).
+- `epgStreamId` - optional, `iptv` only. The provider stream id whose programme guide to show instead of this stream's own, for a stream without one. It affects only the guide.
 - `hidden` - optional, `dvb` only. With `true` the scanned service of that name is not listed, cannot be reached by number or channel up/down, and is not added as an unlisted service. Its number stays taken. If the remembered last channel is hidden or removed, the first channel is shown.
 
 ### Changing the list on the box without rebuilding
@@ -92,16 +93,26 @@ Keys are as below, except that Back leaves the app. It plays only while on scree
 | Digits | Go to a channel. Acts after 2.5 s, on OK, or once no further digit fits |
 | Channel up/down, up/down | Next or previous channel |
 | OK, Enter | Open the channel list |
-| Info | Show the channel name |
+| Info | Show the info bar |
+| Guide (the EPG button, key code 172) | Open the programme guide |
 | Left/right | Volume |
 | Recall | Previous channel |
-| Back | Dismiss the label; does not leave television |
+| Back | Dismiss the info bar or label; does not leave television |
 
 In the channel list, up/down move (wrapping round, repeating while held), channel up/down move a page, left/right switch the sound track of the channel that is playing (remembered for each channel; Polish unless chosen otherwise), OK tunes and Back closes. It closes by itself after 15 s without a key. While a number is being typed, OK confirms the number instead.
 
+### Programme information
+
+The info bar appears at the bottom on a channel change and on Info: programme on air, its times, time left, a progress bar and what follows. It hides after 8 s. The guide lists the channels with what is on and next, and the selected channel's schedule; up/down and channel up/down move, OK tunes, Back or Guide closes, and it closes by itself after a minute. It updates while open. Without data both say "Brak informacji o programie".
+
+- IPTV: asked from the provider's Xtream API, worked out from a stream address of the form `http://host/live/user/pass/id.ts`; other addresses have no guide. Times are read from the listing's clock text in the server's zone, because its epoch timestamps have been seen an hour out. Addresses are never logged.
+- Antenna: the box receives the guide only for the multiplex it is tuned to and forgets it when the app restarts. In the full app, while an IPTV channel plays, the idle tuner is tuned to each multiplex in turn for 15 s (nothing is shown or played), and again every 20 minutes. While an antenna channel plays only its own multiplex is updated. What was received is kept in `files/dvb_guide.json`. The scan database is not written.
+
+Unrecognised remote keys are logged under `SuperDtv` as `unhandled key N`.
+
 The last channel is remembered. DVB entries match the scanned service name, ignoring case and spacing; among duplicates, free-to-air and HD win. Each `channels.json` entry keeps its number. Scanned TV services that no entry matches are listed after them, in scan order, each on the lowest number not written in `channels.json` (including skipped and unmatched entries). Radio services are never listed this way. If `channels.json` is missing or empty, every scanned service (TV and radio) is listed from 1. `adb logcat -s SuperDtv` prints the scanned service names to copy into `channels.json`, and any problems.
 
-There is no channel scan, EPG, teletext, subtitles menu, recording or settings screen. The scan database and settings left by the vendor app are used and never reset. Rescanning needs the vendor app.
+There is no channel scan, teletext, subtitles menu, recording or settings screen. The scan database and settings left by the vendor app are used and never reset. Rescanning needs the vendor app.
 
 If the native library crashes three times in a row, the app stops loading it until the next reboot and only IPTV works.
 
