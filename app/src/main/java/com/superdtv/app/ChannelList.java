@@ -17,6 +17,8 @@ public final class ChannelList {
     private final TreeMap<Integer, Channel> byNumber = new TreeMap<>();
     /** Every number written in the file, including entries that were skipped. */
     private final Set<Integer> reserved = new HashSet<>();
+    /** Match names of hidden DVB entries. */
+    private final List<String> hidden = new ArrayList<>();
     /** Entries that were skipped, for the log. */
     public final List<String> problems = new ArrayList<>();
 
@@ -41,6 +43,8 @@ public final class ChannelList {
                 list.problems.add("entry " + i + ": unknown type");
             } else if (target.isEmpty()) {
                 list.problems.add("entry " + i + ": missing " + (dvb ? "match" : "url"));
+            } else if (dvb && o.optBoolean("hidden")) {
+                list.hidden.add(target);
             } else {
                 String name = o.optString("name").trim();
                 if (name.isEmpty()) name = dvb ? target : "IPTV " + number;
@@ -80,7 +84,7 @@ public final class ChannelList {
     /**
      * Lists every scanned TV service that no entry matched, in scan order. Each gets the lowest
      * number that is free: not written in the file (even by a skipped or unmatched entry).
-     * Entries keep their numbers. Radio services are left out.
+     * Entries keep their numbers. Radio services and those of hidden entries are left out.
      */
     public void addScanned(List<DvbMatcher.Service> services) {
         Set<DvbMatcher.Service> matched = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -88,6 +92,12 @@ public final class ChannelList {
             if (c.type != Channel.Type.DVB) continue;
             DvbMatcher.Service s = DvbMatcher.find(services, c.match);
             if (s != null) matched.add(s);
+        }
+        // Hiding a name hides every service of that name, not only the preferred one.
+        for (String name : hidden) {
+            for (DvbMatcher.Service s : services) {
+                if (DvbMatcher.normalise(s.name).equals(DvbMatcher.normalise(name))) matched.add(s);
+            }
         }
         int next = 1;
         for (DvbMatcher.Service s : services) {
@@ -109,6 +119,16 @@ public final class ChannelList {
     /** Every channel in number order. */
     public List<Channel> all() {
         return new ArrayList<>(byNumber.values());
+    }
+
+    public boolean hasHidden() {
+        return !hidden.isEmpty();
+    }
+
+    /** The channel with this number, else (removed or hidden since) the first one. */
+    public Channel getOrFirst(int number) {
+        Channel channel = get(number);
+        return channel != null ? channel : first();
     }
 
     public Channel first() {

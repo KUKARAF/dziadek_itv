@@ -45,6 +45,7 @@ Then edit `channels.json`. Schema:
 - `number` - channel number, unique across DVB and IPTV entries.
 - `name` - display name.
 - `type` - `dvb` (uses `match`) or `iptv` (uses `url`).
+- `hidden` - optional, `dvb` only. With `true` the scanned service of that name is not listed, cannot be reached by number or channel up/down, and is not added as an unlisted service. Its number stays taken. If the remembered last channel is hidden or removed, the first channel is shown.
 
 ### Changing the list on the box without rebuilding
 
@@ -69,6 +70,8 @@ scripts/fetch-testkey.sh                            # keystore in ~/.local/share
 The APK is `app/build/outputs/apk/full/release/app-full-release.apk`. It is signed with the public AOSP platform test key, which the box's firmware uses, so anyone can sign an update for it: do not expose the box's ADB to untrusted networks. The APK contains vendor code and your channel list, so do not publish it.
 
 The warning about `minSdkVersion` exceeding `targetSdkVersion` is intentional (see `app/build.gradle`).
+
+Once a non-persistent build is installed under `/system`, later builds can go on top with `adb install -r`, and `adb uninstall com.superdtv` returns to the `/system` copy. Keep `versionCode` equal to the `/system` copy's: Android 9 deletes the app's data, and so the channel scan, when it removes an update with a higher one.
 
 ## IPTV-only app
 

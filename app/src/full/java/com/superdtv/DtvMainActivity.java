@@ -168,7 +168,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
     private void loadChannels() {
         channels = ChannelSource.load(new File(getFilesDir(), ChannelSource.FILE_NAME),
                 () -> getAssets().open(ChannelSource.FILE_NAME), null);
-        if (channels.isEmpty()) {
+        if (channels.isEmpty() && !channels.hasHidden()) {
             // Better every scanned station than a black screen.
             int number = 1;
             for (DvbMatcher.Service s : Dvb.services()) {
@@ -180,8 +180,7 @@ public class DtvMainActivity extends Activity implements MwEvents.Listener {
         }
         for (String problem : channels.problems) Log.w(Dvb.TAG, "channels.json: " + problem);
         entry.setMaxDigits(channels.maxDigits());
-        current = channels.get(getPreferences(MODE_PRIVATE).getInt(LAST_CHANNEL, -1));
-        if (current == null) current = channels.first();
+        current = channels.getOrFirst(getPreferences(MODE_PRIVATE).getInt(LAST_CHANNEL, -1));
     }
 
     @Override

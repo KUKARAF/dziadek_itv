@@ -134,6 +134,26 @@ public class ChannelListTest {
     }
 
     @Test
+    public void hiddenDvbEntriesAreNotListedOrReAdded() throws JSONException {
+        ChannelList list = ChannelList.parse("{\"channels\":["
+                + "{\"number\":1,\"type\":\"dvb\",\"match\":\"TVP1\"},"
+                + "{\"number\":2,\"type\":\"dvb\",\"match\":\"tv6\",\"hidden\":true},"
+                + "{\"number\":3,\"type\":\"dvb\",\"match\":\"TVN\",\"hidden\":false}]}");
+        list.addScanned(Arrays.asList(tv("TVP1"), tv("TV6"), tv("TVN"), tv("TV6"), tv("Extra")));
+        assertTrue(list.hasHidden());
+        assertEquals(3, list.size());
+        assertNull(list.get(2));
+        assertEquals("Extra", list.get(4).name);
+        assertEquals(3, list.step(1, 1).number);
+        assertEquals(1, list.step(3, -1).number);
+        // A remembered channel that is now hidden or gone falls back to the first.
+        assertEquals(1, list.getOrFirst(2).number);
+        assertEquals(1, list.getOrFirst(51).number);
+        assertEquals(3, list.getOrFirst(3).number);
+        assertEquals(0, list.problems.size());
+    }
+
+    @Test
     public void keepsOneTypeWithItsNumbers() throws JSONException {
         ChannelList list = ChannelList.parse(JSON).only(Channel.Type.IPTV);
         assertEquals(1, list.size());

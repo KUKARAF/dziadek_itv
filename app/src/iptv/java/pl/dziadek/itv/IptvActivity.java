@@ -113,8 +113,7 @@ public class IptvActivity extends Activity {
                 () -> getAssets().open(ChannelSource.FILE_NAME), Channel.Type.IPTV);
         for (String problem : channels.problems) Log.w(TAG, "channels.json: " + problem);
         entry.setMaxDigits(channels.maxDigits());
-        current = channels.get(getPreferences(MODE_PRIVATE).getInt(LAST_CHANNEL, -1));
-        if (current == null) current = channels.first();
+        current = channels.getOrFirst(getPreferences(MODE_PRIVATE).getInt(LAST_CHANNEL, -1));
     }
 
     @Override
